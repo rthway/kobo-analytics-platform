@@ -168,6 +168,8 @@ class ImportBatch(Base):
     mode: Mapped[str | None] = mapped_column(String(20))
     create_missing_organizations: Mapped[bool] = mapped_column(Boolean, default=False)
     source_exported_at: Mapped[datetime | None] = mapped_column(TS)
+    layout: Mapped[dict | None] = mapped_column(JSONB)  # sheets, columns and suggested matches; no cell values
+    field_mapping: Mapped[dict | None] = mapped_column(JSONB)  # the matches a person confirmed
     preview: Mapped[dict | None] = mapped_column(JSONB)
     total_records: Mapped[int] = mapped_column(Integer, default=0)
     inserted_records: Mapped[int] = mapped_column(Integer, default=0)
@@ -180,7 +182,7 @@ class ImportBatch(Base):
     finished_at: Mapped[datetime | None] = mapped_column(TS)
     __table_args__ = (
         CheckConstraint(
-            "status IN ('analyzing','ready','queued','importing','completed','failed','cancelled')",
+            "status IN ('analyzing','matching','ready','queued','importing','completed','failed','cancelled')",
             name="ck_batch_status",
         ),
         # The same file cannot be processed twice at once.
@@ -188,7 +190,7 @@ class ImportBatch(Base):
             "uq_batch_active_checksum",
             "checksum",
             unique=True,
-            postgresql_where=text("status IN ('analyzing','ready','queued','importing')"),
+            postgresql_where=text("status IN ('analyzing','matching','ready','queued','importing')"),
         ),
     )
 

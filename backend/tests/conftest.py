@@ -137,13 +137,25 @@ def login():
         client.close()
 
 
+def accept_suggestions(client, batch, change=None):
+    """Confirm the suggested field matches, optionally after change(mapping)."""
+    layout = client.get(f"/api/imports/{batch}").json()["layout"]
+    sheets = {s["name"]: s["suggested"] for s in layout["sheets"]}
+    mapping = {k: {"sheet": name, "fields": sheets[name][k]} for k, name in layout["selected"].items()}
+    if change:
+        change(mapping)
+    return client.put(f"/api/imports/{batch}/mapping", json=mapping)
+
+
 @pytest.fixture
 def upload(tmp_path):
-    def run(client, submissions, mode="upsert", create=False, confirm=True, **options):
+    def run(client, submissions, mode="upsert", create=False, confirm=True, change=None, **options):
         path = workbook.write(tmp_path / f"{uuid.uuid4()}.xlsx", submissions, **options)
         response = client.post("/api/imports", files={"file": ("export.xlsx", path.read_bytes())})
         assert response.status_code == 202, response.text
         batch = response.json()["id"]
+        response = accept_suggestions(client, batch, change)
+        assert response.status_code == 202, response.text
         if confirm:
             body = {"mode": mode, "create_missing_organizations": create}
             response = client.post(f"/api/imports/{batch}/confirm", json=body)

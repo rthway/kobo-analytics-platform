@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -17,14 +17,47 @@ from app.audit.service import record
 from app.auth.deps import Db, Principal, require
 from app.common.config import get_settings
 from app.common.spreadsheet import safe_cell
+from app.imports.parser import LOCKED, OPTIONAL_SHEETS, SHEETS, WorkbookError, check_mapping
 from app.imports.service import get_dataset
-from app.imports.tasks import analyze_import, apply_import, upload_path
+from app.imports.tasks import analyze_import, apply_import, inspect_import, upload_path
 from app.models import ImportBatch, ImportError_, User
 from app.organizations.scope import covers_everything, manageable_users
 
 router = APIRouter(prefix="/imports", tags=["imports"])
 Importer = Annotated[Principal, Depends(require("import.run"))]
 log = logging.getLogger(__name__)
+
+
+Name = Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class SheetMatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sheet: Name
+    fields: dict[Name, Name] = Field(max_length=100)
+
+
+class MatchIn(BaseModel):
+    """Which sheet holds each kind of record, and which column fills each field."""
+
+    model_config = ConfigDict(extra="forbid")
+    submission: SheetMatch
+    child: SheetMatch
+    health_worker: SheetMatch | None = None
+
+
+# What the matching screen offers, straight from the parser so the two cannot disagree.
+TARGETS = [
+    {
+        "kind": kind,
+        "optional": kind in OPTIONAL_SHEETS,
+        "fields": [
+            {"name": name, "type": type_, "required": required, "automatic": name in LOCKED}
+            for name, (_, type_, required, _) in fields.items()
+        ],
+    }
+    for kind, fields in SHEETS.items()
+]
 
 
 class ConfirmIn(BaseModel):
@@ -39,7 +72,9 @@ def _out(b: ImportBatch, email: str | None = None, *, detail: bool = False) -> d
         "finished_at",
     )  # fmt: skip
     result = {k: getattr(b, k) for k in keys} | {"uploaded_by": email}
-    return result | {"preview": b.preview} if detail else result
+    if not detail:
+        return result
+    return result | {"preview": b.preview, "layout": b.layout, "field_mapping": b.field_mapping, "targets": TARGETS}
 
 
 def _visible(db: Session, p: Principal):  # noqa: ANN202
@@ -114,7 +149,7 @@ def upload(file: UploadFile, p: Importer, db: Db) -> dict:
     except HTTPException:
         path.unlink(missing_ok=True)
         raise
-    _dispatch(db, batch, analyze_import)
+    _dispatch(db, batch, inspect_import)
     return {"id": batch_id}
 
 
@@ -142,6 +177,32 @@ def get_import(batch_id: uuid.UUID, p: Importer, db: Db) -> dict:
         ),
         "issues": [{k: getattr(i, k) for k in keys} for i in issues],
     }
+
+
+@router.put("/{batch_id}/mapping", status_code=202)
+def match_fields(batch_id: uuid.UUID, body: MatchIn, p: Importer, db: Db) -> dict:
+    """Save the confirmed matches and prepare the preview. Allowed again until the import is confirmed."""
+    batch, _ = _get(db, batch_id, p)
+    if batch.uploaded_by != p.user.id:
+        raise HTTPException(403, "Only the person who uploaded this file can match its fields")
+    if batch.status not in ("matching", "ready") or batch.layout is None:
+        raise HTTPException(409, "The fields of this import can no longer be changed")
+    try:
+        mapping = check_mapping(batch.layout, body.model_dump(exclude_none=True))
+    except WorkbookError as exc:
+        raise HTTPException(422, str(exc)) from None
+    changed = db.scalar(
+        update(ImportBatch)
+        .where(ImportBatch.id == batch.id, ImportBatch.status.in_(("matching", "ready")))
+        .values(status="analyzing", field_mapping=mapping, preview=None, updated_at=func.now())
+        .returning(ImportBatch.id)
+    )
+    if changed is None:
+        raise HTTPException(409, "The fields of this import can no longer be changed")
+    record(db, "import.matched", p.user, target_type="import", target_id=batch.id, ip=p.ip, mapping=mapping)
+    db.commit()
+    _dispatch(db, batch, analyze_import)
+    return {"id": batch.id}
 
 
 @router.post("/{batch_id}/confirm", status_code=202)
@@ -175,7 +236,7 @@ def cancel(batch_id: uuid.UUID, p: Importer, db: Db) -> None:
     batch, _ = _get(db, batch_id, p)
     changed = db.scalar(
         update(ImportBatch)
-        .where(ImportBatch.id == batch.id, ImportBatch.status == "ready")
+        .where(ImportBatch.id == batch.id, ImportBatch.status.in_(("matching", "ready")))
         .values(status="cancelled", finished_at=func.now())
         .returning(ImportBatch.id)
     )
