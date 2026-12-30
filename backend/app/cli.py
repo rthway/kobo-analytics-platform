@@ -1,4 +1,4 @@
-"""Administrative commands: python -m app.cli seed | create-admin <email> <full name> | worker-health"""
+"""Administrative commands: python -m app.cli seed | create-admin <email> <full name> | create-demo | worker-health"""
 
 import argparse
 import json
@@ -12,6 +12,7 @@ from app.audit.service import record
 from app.auth.permissions import PERMISSIONS, ROLES
 from app.common.db import system_session
 from app.common.security import hash_password, temporary_password
+from app.demo import AREAS, USERS, create_demo, email
 from app.models import Dataset, Organization, Permission, Role, User
 from app.organizations import service
 from app.worker import alive_workers
@@ -73,6 +74,7 @@ def main() -> None:
     admin = commands.add_parser("create-admin")
     admin.add_argument("email")
     admin.add_argument("full_name")
+    commands.add_parser("create-demo", help="demo areas, records and one user per level; not for production")
     commands.add_parser("worker-health", help="exit 1 unless the worker on this host is consuming jobs")
     args = parser.parse_args()
     if args.command == "worker-health":
@@ -81,6 +83,11 @@ def main() -> None:
         if args.command == "seed":
             seed(db)
             print("Seed data is up to date")
+        elif args.command == "create-demo":
+            password = create_demo(db)
+            for name, (role, code) in USERS.items():
+                print(f"{email(name):36}{role:28}{AREAS[code][0] if code else 'Whole country'}")
+            print("Password for all of them:", password)
         else:
             print("Temporary password (change it at first sign-in):", create_admin(db, args.email, args.full_name))
 
