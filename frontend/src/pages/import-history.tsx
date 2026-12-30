@@ -7,7 +7,7 @@ import { formatNumber, formatTime } from "@/lib/format";
 import { useLabels } from "@/lib/hooks";
 import type { ImportBatch } from "@/lib/types";
 
-const TONES: Partial<Record<ImportBatch["status"], Tone>> = { completed: "ok", failed: "danger", ready: "warn", analyzing: "brand", queued: "brand", importing: "brand" };
+const TONES: Partial<Record<ImportBatch["status"], Tone>> = { completed: "ok", failed: "danger", matching: "warn", ready: "warn", analyzing: "brand", queued: "brand", importing: "brand" };
 
 export default function ImportHistory() {
   const label = useLabels();
@@ -27,7 +27,7 @@ export default function ImportHistory() {
                     <td className="whitespace-nowrap">{formatTime(b.created_at)}</td>
                     <td className="min-w-56"><Link className="break-words text-brand hover:underline" to={`/import/${b.id}`}>{b.file_name}</Link><span className="block font-mono text-xs text-ink-2" title={b.checksum}>SHA-256 {b.checksum.slice(0, 12)}…</span></td>
                     <td>{b.uploaded_by}</td>
-                    <td><Badge tone={TONES[b.status]}>{b.status === "ready" ? "Waiting for confirmation" : label(b.status)}</Badge></td>
+                    <td><Badge tone={TONES[b.status]}>{b.status === "ready" ? "Waiting for confirmation" : b.status === "matching" ? "Waiting for field matching" : label(b.status)}</Badge></td>
                     {[b.total_records, b.inserted_records, b.updated_records, b.skipped_records, b.failed_records].map((n, i) => <td key={i} className="tabular-nums">{formatNumber(n)}</td>)}
                   </tr>
                 ))}

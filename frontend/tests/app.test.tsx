@@ -126,12 +126,45 @@ describe("data explorer", () => {
 describe("import", () => {
   const batch = {
     id: "b1", file_name: "export.xlsx", status: "ready", uploaded_by: "a@example.org", issue_count: 0, issues: [],
+    targets: [
+      { kind: "submission", optional: false, fields: [{ name: "_uuid", type: "uuid", required: true, automatic: true }, { name: "province", type: "code", required: true, automatic: false }] },
+      { kind: "child", optional: false, fields: [{ name: "sex", type: "code", required: false, automatic: false }, { name: "weight", type: "number", required: false, automatic: false }] },
+    ],
+    layout: {
+      selected: { submission: "Main", child: "child" },
+      sheets: [
+        { name: "Main", columns: [{ name: "_uuid", type: "text" }, { name: "Region", type: "text" }], suggested: { submission: { _uuid: "_uuid" } } },
+        { name: "child", columns: [{ name: "sex", type: "text" }, { name: "Mass", type: "number" }], suggested: { child: { sex: "sex" } } },
+      ],
+    },
+    field_mapping: { submission: { sheet: "Main", fields: { _uuid: "_uuid", province: "Region" } }, child: { sheet: "child", fields: { sex: "sex" } } },
     preview: {
       sheets: { child: 3 }, columns: { child: [{ name: "x", mapped_to: null, is_new: true }] },
       counts: { total: 5, valid: 4, invalid: 0, new: 2, existing: 2, updated: 1, unchanged: 1, conflicts: 0, geography_failures: 1, duplicates_in_file: 0, missing_required: 0, warnings: 0, children: 3, quality_flagged: 0 },
       missing_organizations: [{ type: "province", path: ["madhesh"] }], sample: [],
     },
   };
+  it("asks for field matches first, and requires the required ones", async () => {
+    let status = "matching";
+    const calls = serve({
+      "GET /imports/b1": () => ({ ...batch, status, ...(status === "matching" && { preview: null, field_mapping: null }) }),
+      "PUT /imports/b1/mapping": () => { status = "ready"; return { id: "b1" }; },
+    });
+    const user = open("/import/b1");
+    const next = await screen.findByRole("button", { name: "Confirm matches and preview" });
+    expect(next).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /^Import \d/ })).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Column for province"), "Region");
+    expect(within(screen.getByLabelText("Column for weight")).getByRole("option", { name: /^sex/ })).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText("Column for weight"), "Mass");
+    await user.click(next);
+    expect(await screen.findByRole("button", { name: "Import 3 submissions" })).toBeEnabled();
+    expect(calls.find((c) => c.key.startsWith("PUT"))?.body).toEqual({
+      submission: { sheet: "Main", fields: { _uuid: "_uuid", province: "Region" } }, child: { sheet: "child", fields: { sex: "sex", weight: "Mass" } },
+    });
+    await user.click(screen.getByRole("button", { name: "Change field matches" }));
+    expect(await screen.findByLabelText("Column for province")).toHaveValue("Region");
+  });
   it("uploads, previews, and saves only after explicit choices", async () => {
     const calls = serve({ "POST /imports": { id: "b1" }, "GET /imports/b1": batch, "POST /imports/b1/confirm": { id: "b1" } });
     const user = open("/import");

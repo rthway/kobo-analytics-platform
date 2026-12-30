@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth";
 import { cn, formatDate, formatNumber, formatTime } from "@/lib/format";
 import { useLabels } from "@/lib/hooks";
 import type { ImportDetail } from "@/lib/types";
+import { Matching } from "./import-matching";
 
 const BUSY = ["analyzing", "queued", "importing"];
 const ACTIONS: Record<string, [string, Tone]> = {
@@ -37,7 +38,7 @@ function UploadForm() {
       >
         <Upload className="size-6 text-ink-2" aria-hidden />
         <span className="font-medium">{upload.isPending ? "Uploading…" : "Choose an .xlsx file or drop it here"}</span>
-        <span className="text-ink-2">Nothing is saved until you have checked the preview.</span>
+        <span className="text-ink-2">You match the fields and check a preview before anything is saved.</span>
         <input type="file" accept=".xlsx" className="sr-only" disabled={upload.isPending} onChange={(e) => { choose(e.target.files?.[0]); e.target.value = ""; }} />
       </label>
       <p className="mt-3 text-xs text-ink-2">In KoboToolbox: Data → Downloads → XLS, value format “XML values and headers”, include all versions. Do not edit or re-save the file; its export time decides which version of a record is newer.</p>
@@ -49,7 +50,18 @@ const Stat = ({ label, value, tone }: { label: string; value: number; tone?: str
   <div className="rounded-md bg-muted px-3 py-2"><dt className="text-xs text-ink-2">{label}</dt><dd className={cn("text-lg font-semibold tabular-nums", value > 0 && tone)}>{formatNumber(value)}</dd></div>
 );
 
-function Confirm({ batch }: { batch: ImportDetail }) {
+const STEPS = ["Upload", "Match fields", "Preview", "Import"];
+const Steps = ({ current }: { current: number }) => (
+  <ol className="mb-4 flex flex-wrap gap-x-5 gap-y-2 text-sm" aria-label="Import steps">
+    {STEPS.map((name, i) => (
+      <li key={name} aria-current={i === current ? "step" : undefined} className={cn("flex items-center gap-2 text-ink-2", i === current && "font-semibold text-ink")}>
+        <span className={cn("grid size-6 place-items-center rounded-full border border-line text-xs", i < current && "border-ok text-ok", i === current && "border-brand bg-brand text-brand-ink")}>{i < current ? "✓" : i + 1}</span>{name}
+      </li>
+    ))}
+  </ol>
+);
+
+function Confirm({ batch, onRematch }: { batch: ImportDetail; onRematch: () => void }) {
   const { can, me } = useAuth();
   const navigate = useNavigate();
   const queries = useQueryClient();
@@ -90,6 +102,7 @@ function Confirm({ batch }: { batch: ImportDetail }) {
         {error && <Alert>{error.message}</Alert>}
         <div className="flex flex-wrap gap-2">
           <Button busy={confirm.isPending} disabled={!willSave} onClick={() => confirm.mutate()}>{willSave ? `Import ${formatNumber(willSave)} submissions` : "Nothing to import"}</Button>
+          <Button variant="outline" onClick={onRematch}>Change field matches</Button>
           <Button variant="outline" busy={cancel.isPending} onClick={() => cancel.mutate()}>Cancel this import</Button>
         </div>
       </div>
@@ -101,6 +114,7 @@ function Batch({ id }: { id: string }) {
   const navigate = useNavigate();
   const queries = useQueryClient();
   const label = useLabels();
+  const [rematch, setRematch] = useState(false);
   const { data: batch, error } = useQuery({
     queryKey: ["import", id],
     queryFn: () => api.get<ImportDetail>(`/imports/${id}`),
@@ -115,14 +129,17 @@ function Batch({ id }: { id: string }) {
   if (error) return <Failed error={error} />;
   if (!batch) return <Loading />;
   const c = batch.preview?.counts;
+  const matching = batch.status === "matching" || (batch.status === "ready" && rematch);
+  const step = matching ? 1 : batch.status === "analyzing" ? (batch.field_mapping ? 2 : 1) : batch.status === "ready" ? 2 : batch.status === "completed" ? 4 : 3;
   return (
     <div className="space-y-4">
+      {!["failed", "cancelled"].includes(batch.status) && <Steps current={step} />}
       <Card>
         <div className="flex flex-wrap items-center gap-3">
           <FileSpreadsheet className="size-5 shrink-0 text-ink-2" aria-hidden />
           <div className="min-w-0 flex-1">
             <p className="font-medium break-words">{batch.file_name}</p>
-            <p className="text-xs text-ink-2">Exported {formatTime(batch.source_exported_at)} · uploaded {formatTime(batch.created_at)} by {batch.uploaded_by}</p>
+            <p className="text-xs text-ink-2">{batch.source_exported_at && `Exported ${formatTime(batch.source_exported_at)} · `}Uploaded {formatTime(batch.created_at)} by {batch.uploaded_by}</p>
           </div>
           <Button variant="outline" size="sm" onClick={() => navigate("/import")}>Upload another file</Button>
         </div>
@@ -138,7 +155,8 @@ function Batch({ id }: { id: string }) {
           </dl>
         </Card>
       )}
-      {batch.status === "ready" && c && (
+      {matching && batch.layout && <Matching key={batch.status} batch={batch} onSaved={() => setRematch(false)} />}
+      {batch.status === "ready" && !matching && c && (
         <>
           <Card title="Preview">
             <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
@@ -148,7 +166,7 @@ function Batch({ id }: { id: string }) {
               <Stat label="Unknown area" value={c.geography_failures!} tone="text-danger" /><Stat label="Unreadable values" value={c.warnings!} tone="text-warn" /><Stat label="Quality warnings" value={c.quality_flagged!} tone="text-warn" />
             </dl>
           </Card>
-          <Confirm batch={batch} />
+          <Confirm batch={batch} onRematch={() => setRematch(true)} />
           <Card title="First submissions in the file">
             <Table label="First submissions">
               <thead><tr><th>Row</th><th>Result</th><th>Program date</th><th>Province</th><th>District</th><th>Palika</th><th>Ward</th><th>Children</th></tr></thead>
@@ -167,7 +185,7 @@ function Batch({ id }: { id: string }) {
           </Card>
         </>
       )}
-      {batch.issue_count > 0 && (
+      {!matching && batch.issue_count > 0 && (
         <Card title={`Issues (${formatNumber(batch.issue_count)})`} action={<Button size="sm" variant="outline" busy={report.isPending} onClick={() => report.mutate()}><Download />Download report</Button>}>
           <Table label="Issues">
             <thead><tr><th>Sheet</th><th>Row</th><th>Field</th><th>Type</th><th>Message</th></tr></thead>
@@ -183,5 +201,5 @@ function Batch({ id }: { id: string }) {
 
 export default function ImportPage() {
   const { id } = useParams();
-  return <><PageHeader title="Data Import" description="Add records exported from KoboToolbox" />{id ? <Batch key={id} id={id} /> : <UploadForm />}</>;
+  return <><PageHeader title="Data Import" description="Add records exported from KoboToolbox" />{id ? <Batch key={id} id={id} /> : <><Steps current={0} /><UploadForm /></>}</>;
 }
