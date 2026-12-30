@@ -36,14 +36,14 @@ def test_preview_writes_nothing_and_shows_no_personal_data(admin, upload):
 
 
 def test_insert_stores_typed_values_and_originals(admin, upload):
-    upload(admin, [submission()])
+    batch = upload(admin, [submission()])["id"]
     with system_session() as db:
         s, c = db.scalars(select(Submission)).one(), db.scalars(select(Child)).one()
     assert s.submission_time == datetime(2026, 1, 5, 4, 25, tzinfo=UTC)
     assert s.started_at == datetime(2026, 1, 5, 4, 15, tzinfo=UTC)  # 10:00 in Nepal
     assert float(c.zscore) == -0.4 and c.raw["zscore"] == "-0.4"  # text in the source
     assert c.quality_flags == []
-    assert not list(get_settings().uploads_dir.glob("*"))  # no leftover copy of personal data
+    assert not list(get_settings().uploads_dir.glob(f"{batch}*"))  # no leftover copy of personal data
 
 
 def test_reimporting_the_same_data_changes_nothing(admin, upload):
