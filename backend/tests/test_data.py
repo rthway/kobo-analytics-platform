@@ -52,10 +52,19 @@ def test_paging_sorting_filtering_and_columns(populated, login):
 
 
 @pytest.mark.parametrize(
-    "params", [{"page_size": 100000}, {"page": 0}, {"sort": "raw"}, {"columns": "raw"}, {"sex": "x" * 200}, {"date_from": "x"}]
+    "params", [{"page_size": 100001}, {"page": 0}, {"sort": "raw"}, {"columns": "raw"}, {"sex": "x" * 200}, {"date_from": "x"}]
 )  # fmt: skip
 def test_invalid_queries_are_rejected(login, params):
     assert login("Super Administrator", "nepal").get("/api/data/children", params=params).status_code == 422
+
+
+def test_large_pages_are_sent_in_parts_without_losing_rows(populated, login, monkeypatch):
+    client = login("Super Administrator", "nepal")
+    small = client.get("/api/data/children", params={"sort": "age_months"}).json()
+    monkeypatch.setattr("app.datasets.router.CHUNK", 3)
+    assert client.get("/api/data/children", params={"sort": "age_months", "page_size": 100_000}).json() == small
+    empty = client.get("/api/data/children", params={"page_size": 100_000, "date_from": "2099-01-01"}).json()
+    assert (empty["total"], empty["items"]) == (0, []) and empty["columns"] == small["columns"]
 
 
 def test_sql_and_wildcards_in_input_are_plain_text(populated, login):

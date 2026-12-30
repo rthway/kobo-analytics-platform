@@ -30,7 +30,7 @@ class Settings(BaseSettings):
 
     max_upload_mb: int = 50
     max_uncompressed_mb: int = 500
-    max_page_size: int = 200
+    max_page_size: int = 100_000
     max_export_rows: int = 500_000
     export_retention_hours: int = 24
     dashboard_cache_seconds: int = 300

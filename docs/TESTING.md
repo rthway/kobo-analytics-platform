@@ -2,8 +2,8 @@
 
 | Suite | Covers | Run |
 |---|---|---|
-| Backend (143) | Real PostgreSQL as the restricted role: isolation, sign-in, imports, analytics, exports | `cd backend && python -m pytest -n 8` |
-| Frontend (13) | Pages against a stubbed API | `cd frontend && npm test` |
+| Backend (144) | Real PostgreSQL as the restricted role: isolation, sign-in, imports, analytics, exports | `cd backend && python -m pytest -n 8` |
+| Frontend (14) | Pages against a stubbed API | `cd frontend && npm test` |
 | End to end (5 runs) | Browser, queue and worker; desktop, tablet, mobile | `cd frontend && npx playwright test` |
 
 **Backend** needs PostgreSQL 16 with roles `kobo_owner` and `kobo_app`, and a superuser login. Set `TEST_DB_HOST=host:port`. It creates and drops databases named `kobo_test_*`; never point it at production.
@@ -20,6 +20,7 @@ Tests use synthetic data. One extra test reads the real workbook when it is pres
 | National dashboard, uncached | 1.4 s |
 | Municipality dashboard, uncached | 0.5 s |
 | Page of records, first to last | 0.1-0.4 s |
+| Data Explorer in Chrome with 5,000 / 20,000 / 100,000 rows a page (120,000 children) | 0.2 / 0.9 / 1.5 s |
 
 ## Known limits
 

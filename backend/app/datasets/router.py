@@ -1,6 +1,8 @@
-from typing import Annotated, Literal
+from decimal import Decimal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic_core import to_json
 from sqlalchemy import func, select
 
 from app.auth.deps import Db, Principal, require
@@ -12,6 +14,7 @@ from app.models import Child, DatasetField, Submission
 router = APIRouter(prefix="/data", tags=["data"])
 Viewer = Annotated[Principal, Depends(require("data.view"))]
 Entity = Literal["children", "submissions", "health_workers"]
+CHUNK = 2000
 
 
 class RecordParams(Filters):
@@ -49,8 +52,12 @@ def dataset_fields(p: Viewer, db: Db) -> list[dict]:
     return [{k: getattr(f, k) for k in keys} for f in rows]
 
 
+def _plain(value: Any) -> Any:
+    return float(value) if isinstance(value, Decimal) else value
+
+
 @router.get("/{entity}")
-def list_records(entity: Entity, params: Annotated[RecordParams, Query()], p: Viewer, db: Db) -> dict:
+def list_records(entity: Entity, params: Annotated[RecordParams, Query()], p: Viewer, db: Db) -> Response:
     limit = get_settings().max_page_size
     if not (1 <= params.page_size <= limit and 1 <= params.page <= 100_000):
         raise HTTPException(422, f"page_size must be between 1 and {limit}")
@@ -62,12 +69,22 @@ def list_records(entity: Entity, params: Annotated[RecordParams, Query()], p: Vi
         db, entity, params, p.scope, pii, columns, params.search, params.sort, params.direction == "desc"
     )
     total = db.scalar(select(func.count()).select_from(query.order_by(None).subquery()))
-    rows = db.execute(query.offset((params.page - 1) * params.page_size).limit(params.page_size))
-    return {
+    head = {
         "total": total,
-        "items": [dict(r._mapping) for r in rows],
         "columns": [
             {"key": c.key, "label": c.label, "kind": c.kind, "masked": c.pii and not pii}
             for c in visible_columns(entity)
         ],
     }
+    # A page can hold 100,000 rows, so it is read and encoded in parts instead of as one large list.
+    rows = db.execute(
+        query.offset((params.page - 1) * params.page_size).limit(params.page_size),
+        execution_options={"yield_per": CHUNK},
+    )
+    keys = list(rows.keys())
+    body = bytearray(to_json(head)[:-1] + b',"items":[')
+    for number, part in enumerate(rows.partitions()):
+        items = [{k: _plain(v) for k, v in zip(keys, row, strict=True)} for row in part]
+        body += (b"," if number else b"") + to_json(items)[1:-1]
+    body += b"]}"
+    return Response(bytes(body), media_type="application/json")
