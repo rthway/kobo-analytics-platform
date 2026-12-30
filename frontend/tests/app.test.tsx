@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { App } from "@/app";
+import { BS_YEARS, daysInMonth, formatBs, nepalDay, toBs, toIso } from "@/lib/bs";
 import { formatDate, formatNumber, labelFor } from "@/lib/format";
 import { dashboard, me, serve } from "./server";
 
@@ -120,6 +121,29 @@ describe("data explorer", () => {
     expect(calls.find((c) => c.key === "POST /exports")?.body).toEqual({
       entity: "children", file_format: "csv", filters: { sex: "female" }, columns: ["sex", "final_status", "quality_flags"],
     });
+  });
+});
+
+describe("Nepali dates", () => {
+  it("converts both ways for every month it knows", () => {
+    for (const year of BS_YEARS) for (let month = 1; month <= 12; month++) for (const day of [1, daysInMonth(year, month)]) expect(toBs(toIso({ year, month, day }))).toEqual({ year, month, day });
+    expect(formatBs("2015-04-25")).toBe("12 Baisakh 2072 BS");
+    expect(formatBs("2026-12-30")).toBe("15 Poush 2083 BS");
+    expect([toBs("1943-04-13"), toBs(""), toBs(null)]).toEqual([null, null, null]);
+    expect(nepalDay("2026-12-29T18:15:00Z")).toBe("2026-12-30");
+  });
+  it("picks a BS day and filters with the Gregorian date", async () => {
+    const calls = serve();
+    const user = open("/?date_from=2026-12-20");
+    expect(await screen.findByRole("button", { name: /Remove filter From date/ })).toHaveTextContent("5 Poush 2083 BS (20 Dec 2026)");
+    await user.click(screen.getByLabelText("To date (BS)"));
+    const calendar = within(await screen.findByRole("dialog", { name: "Choose a date (BS)" }));
+    await user.selectOptions(calendar.getByLabelText("Year (BS)"), "2083");
+    await user.selectOptions(calendar.getByLabelText("Month"), "9");
+    expect(calendar.getByRole("button", { name: /^4 Poush 2083/ })).toBeDisabled(); // before "From date"
+    await user.click(calendar.getByRole("button", { name: "15 Poush 2083 BS, 30 Dec 2026" }));
+    await waitFor(() => expect(calls.at(-1)?.url.searchParams.get("date_to")).toBe("2026-12-30"));
+    expect(screen.getByLabelText("To date (BS)")).toHaveTextContent("15 Poush 2083");
   });
 });
 

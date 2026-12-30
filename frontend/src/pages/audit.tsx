@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Card, Empty, Failed, Field, Input, Loading, PageHeader, Pager, Select, Table } from "@/components/ui";
+import { DatePicker } from "@/components/date-picker";
+import { Card, Empty, Failed, Field, Loading, PageHeader, Pager, Select, Table } from "@/components/ui";
 import { api, query } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import type { AuditEntry } from "@/lib/types";
@@ -19,8 +20,8 @@ export default function Audit() {
       <Card>
         <div className="mb-3 grid gap-3 sm:grid-cols-3 lg:max-w-2xl">
           <Field label="Activity">{(p) => <Select {...p} value={filters.action} onChange={(e) => set({ action: e.target.value })}><option value="">All</option>{Object.entries(GROUPS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select>}</Field>
-          <Field label="From date">{(p) => <Input {...p} type="date" value={filters.date_from} onChange={(e) => set({ date_from: e.target.value })} />}</Field>
-          <Field label="To date">{(p) => <Input {...p} type="date" value={filters.date_to} onChange={(e) => set({ date_to: e.target.value })} />}</Field>
+          <Field label="From date (BS)">{(p) => <DatePicker id={p.id} max={filters.date_to} value={filters.date_from} onChange={(date_from) => set({ date_from })} />}</Field>
+          <Field label="To date (BS)">{(p) => <DatePicker id={p.id} min={filters.date_from} value={filters.date_to} onChange={(date_to) => set({ date_to })} />}</Field>
         </div>
         {error ? <Failed error={error} /> : !data ? <Loading /> : !data.items.length ? <Empty>No activity matches</Empty> : (
           <>

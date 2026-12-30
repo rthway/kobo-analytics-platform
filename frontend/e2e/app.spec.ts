@@ -29,13 +29,19 @@ test("import, explore and download", async ({ page }) => {
   await page.getByLabel("Search", { exact: true }).fill("Synthetic Child 2");
   await expect(page.getByRole("region", { name: "Children" })).toContainText("Synthetic Child 2");
   await page.getByLabel("Screening status").selectOption("normal");
+  await page.getByLabel("From date (BS)").click();
+  await page.getByLabel("Year (BS)").selectOption("2082");
+  await page.getByLabel("Month", { exact: true }).selectOption("9");
+  await shot(page, "bs-picker");
+  await page.getByRole("button", { name: /^21 Poush 2082 BS/ }).click();
+  await expect(page).toHaveURL(/date_from=2026-01-05/);
   await page.getByRole("button", { name: "Download" }).click();
   await page.getByRole("group", { name: "All columns" }).getByRole("menuitem", { name: "CSV" }).click();
   // Newest first: row 0 is the header. Older downloads may be listed below it.
   const save = page.getByRole("region", { name: "Your downloads" }).getByRole("row").nth(1).getByRole("button", { name: "Save file" });
   await expect(save).toBeVisible({ timeout: 30_000 });
   const [file] = await Promise.all([page.waitForEvent("download"), save.click()]);
-  expect(file.suggestedFilename()).toMatch(/^children-.*\.csv$/);
+  expect(file.suggestedFilename()).toMatch(/^children-.*-BS\.csv$/);
 
   await page.getByRole("link", { name: "Audit Logs" }).click();
   await expect(page.getByRole("region", { name: "Audit log" })).toContainText("export.downloaded");
