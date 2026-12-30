@@ -16,9 +16,16 @@ const shot = async (page: Page, name: string) => {
 test("import, explore and download", async ({ page }) => {
   await signIn(page);
   await page.getByRole("link", { name: "Data Import" }).click();
+  const template = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download template" }).click();
+  expect((await template).suggestedFilename()).toBe("nutrition-import-template.xlsx");
   await page.getByLabel(/Choose an .xlsx/).setInputFiles(E2E_WORKBOOK);
   await expect(page.getByLabel("Column for weight")).toHaveValue("weight", { timeout: 20_000 });
+  await page.getByLabel(/Only the columns I choose/).check();
+  await expect(page.getByRole("button", { name: "Confirm matches and preview" })).toBeDisabled();
+  await page.getByLabel("Update weight").check();
   await shot(page, "matching");
+  await page.getByLabel(/All matched columns/).check();
   await page.getByRole("button", { name: "Confirm matches and preview" }).click();
   await expect(page.getByRole("heading", { name: "Preview" })).toBeVisible({ timeout: 20_000 });
   await shot(page, "import");

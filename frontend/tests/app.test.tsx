@@ -203,6 +203,38 @@ describe("import", () => {
     await user.click(screen.getByRole("button", { name: "Change field matches" }));
     expect(await screen.findByLabelText("Column for province")).toHaveValue("Region");
   });
+  it("updates only the ticked columns, with location fields together", async () => {
+    let status = "matching";
+    const targets = batch.targets.map((t) => ({ ...t, fields: [...t.fields, ...(t.kind === "submission" ? [{ name: "palika", type: "code", required: true, automatic: false }] : [])].map((f) => ({ ...f, updatable: !f.automatic })) }));
+    const mapping = { submission: { sheet: "Main", fields: { _uuid: "_uuid", province: "Region", palika: "Town" } }, child: { sheet: "child", fields: { sex: "sex", weight: "Mass" } } };
+    const chosen = { submission: { ...mapping.submission, update: ["province", "palika"] }, child: { ...mapping.child, update: ["weight"] } };
+    const calls = serve({
+      "GET /imports/b1": () => ({ ...batch, targets, status, field_mapping: status === "matching" ? mapping : chosen, ...(status === "matching" && { preview: null }) }),
+      "PUT /imports/b1/mapping": () => { status = "ready"; return { id: "b1" }; },
+      "POST /imports/b1/confirm": { id: "b1" },
+    });
+    const user = open("/import/b1");
+    expect(await screen.findByLabelText(/All matched columns/)).toBeChecked();
+    expect(screen.queryByLabelText("Update weight")).toBeNull();
+    await user.click(screen.getByLabelText(/Only the columns I choose/));
+    const next = screen.getByRole("button", { name: "Confirm matches and preview" });
+    expect(next).toBeDisabled();
+    await user.click(screen.getByLabelText("Update sex"));
+    await user.selectOptions(screen.getByLabelText("Column for sex"), "");
+    expect(screen.getByLabelText("Update sex")).toBeDisabled();
+    expect(next).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText("Column for sex"), "sex");
+    await user.click(screen.getByLabelText("Update weight"));
+    await user.click(screen.getByLabelText("Update province"));
+    expect(screen.getByLabelText("Update palika")).toBeChecked();
+    await user.click(next);
+    expect(await screen.findByText("Province, Palika, Weight (kg)")).toBeInTheDocument();
+    expect(calls.find((c) => c.key.startsWith("PUT"))?.body).toEqual(chosen);
+    await user.click(screen.getByLabelText(/do not add new records/));
+    expect(screen.queryByLabelText(/Create these areas/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Import 1 submissions" }));
+    await waitFor(() => expect(calls.find((c) => c.key.endsWith("confirm"))?.body).toEqual({ mode: "update_only", create_missing_organizations: false }));
+  });
   it("uploads, previews, and saves only after explicit choices", async () => {
     const calls = serve({ "POST /imports": { id: "b1" }, "GET /imports/b1": batch, "POST /imports/b1/confirm": { id: "b1" } });
     const user = open("/import");

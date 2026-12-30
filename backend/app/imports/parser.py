@@ -91,8 +91,17 @@ SIMILAR = {
     "hw_post": ("health_worker_post", "post"),
     "hw_mobile": ("health_worker_mobile", "health_worker_phone"),
 }
+# Where a record belongs. These only make sense together.
+LOCATION = ("province", "district", "palika", "ward")
+# Identify a record, so they are never changed by an update of chosen columns.
+KEYS = LOCKED | {"child_sn"}
+# Health workers have no identifier, so single columns cannot be updated safely.
+UPDATABLE = {"submission", "child"}
+# The first row of this sheet marks a file made from our template: title, then the identifier of that copy.
+TEMPLATE_SHEET, TEMPLATE_TITLE = "Instructions", "Nutrition screening import template"
 TYPE_SAMPLE_ROWS = 100
-Mapping = dict[str, dict[str, Any]]  # sheet kind -> {"sheet": sheet name, "fields": {field: column}}
+# sheet kind -> {"sheet": sheet name, "fields": {field: column}, "update": [field] when only some may be updated}
+Mapping = dict[str, dict[str, Any]]
 # Export bookkeeping: changes between exports without the submission changing.
 VOLATILE = {"_index", "_parent_index", "_parent_table_name"}
 MAX_LENGTH = {"code": 50, "text": 500}
@@ -357,7 +366,35 @@ def check_mapping(layout: dict[str, Any], mapping: Mapping) -> Mapping:
         if missing := _missing(kind, fields):
             raise WorkbookError(f"Match the required fields of '{kind}': {', '.join(missing)}")
         result[kind] = {"sheet": sheet["name"], "fields": fields}
+    if any(m.get("update") is not None for m in mapping.values()):
+        _check_update(mapping, result)
     return result
+
+
+def _check_update(mapping: Mapping, result: Mapping) -> None:
+    """Add the columns allowed to change stored records to the checked matches."""
+    for kind, match in result.items():
+        update = list(dict.fromkeys(mapping[kind].get("update") or []))
+        if kind not in UPDATABLE:
+            if update:
+                raise WorkbookError("Single columns of health workers cannot be updated")
+            continue
+        if not set(update) <= match["fields"].keys() - KEYS:
+            raise WorkbookError(f"A column chosen for updating in '{kind}' is not matched or identifies the record")
+        match["update"] = update
+    chosen = set(result["submission"]["update"])
+    location = {f for f in LOCATION if f in result["submission"]["fields"]}
+    if chosen & location and not location <= chosen:
+        raise WorkbookError("Province, district, palika and ward can only be updated together")
+    if not chosen and not result["child"]["update"]:
+        raise WorkbookError("Choose at least one column to update")
+
+
+def chosen_updates(mapping: Mapping | None) -> dict[str, list[str]] | None:
+    """The fields allowed to change stored records, or None when all of them are."""
+    if not mapping or not any("update" in m for m in mapping.values()):
+        return None
+    return {kind: mapping.get(kind, {}).get("update", []) for kind in UPDATABLE}
 
 
 def _check_unique(title: str, headers: list[str]) -> None:
@@ -453,7 +490,39 @@ def parse(path: Path, mapping: Mapping | None = None) -> Workbook:
         book.close()
 
 
+def _template_id(book: Any) -> uuid.UUID | None:
+    if TEMPLATE_SHEET not in book.sheetnames:
+        return None
+    first: tuple[Any, ...] = next(book[TEMPLATE_SHEET].iter_rows(values_only=True, max_row=1), ())
+    if len(first) < 2 or first[0] != TEMPLATE_TITLE:
+        return None
+    try:
+        return uuid.UUID(str(first[1]).strip())
+    except ValueError:
+        return None
+
+
+def _index(value: Any) -> str:
+    """Row numbers as typed by people: 1, 1.0 and "1" are the same."""
+    return str(int(value) if isinstance(value, float) and value.is_integer() else value or "").strip()
+
+
+def _complete(raw: dict, template: uuid.UUID, program_date: str | None) -> None:
+    """Fill in what Kobo would have added. The same row of the same copy always gets the same identifier."""
+    if _index(raw.get("_uuid")) == "" and (number := _index(raw.get("_index"))):
+        raw["_uuid"] = str(uuid.uuid5(template, number))
+    if raw.get("_submission_time") in (None, ""):
+        raw["_submission_time"] = raw.get(program_date or "")
+
+
+TEMPLATE_HINTS = {
+    "_uuid": ("_index", "'_index' is required but empty"),
+    "_submission_time": ("program_date", "'program_date' is required but empty"),
+}
+
+
 def _parse(book: Any, matches: Mapping) -> Workbook:
+    template = _template_id(book)
     rows: dict[str, list[tuple[Row, list[Issue]]]] = {}
     parent_key: dict[tuple[str, int], tuple[str, str]] = {}
     columns: dict[str, dict[str, str | None]] = {}
@@ -476,14 +545,22 @@ def _parse(book: Any, matches: Mapping) -> Workbook:
             if all(c is None or c == "" for c in cells):
                 continue
             raw = {h: c for h, c in zip(headers, cells, strict=False) if h}
-            rows[kind].append(_read_row(number, raw, mapping, kind))
+            if template and kind == "submission":
+                _complete(raw, template, mapping.get("program_date"))
+            row, found = _read_row(number, raw, mapping, kind)
+            if template:
+                for i in found:
+                    if i.code == "missing_value" and i.field in TEMPLATE_HINTS:
+                        i.field, i.message = TEMPLATE_HINTS[i.field]
+            rows[kind].append((row, found))
             if kind != "submission":
                 uid = str(raw.get(LINK) or "").strip().removeprefix("uuid:")
-                parent_key[kind, number] = uid, str(raw.get("_parent_index"))
+                parent_key[kind, number] = uid, _index(raw.get("_parent_index"))
 
     records: list[Record] = []
     issues: list[Issue] = []
     by_uuid: dict[str, list[Record]] = defaultdict(list)
+    by_index: dict[str, list[Record]] = defaultdict(list)
     seen: dict[uuid.UUID, int] = {}
     seen_kobo: dict[uuid.UUID, int] = {}
     for row, row_issues in rows["submission"]:
@@ -516,13 +593,15 @@ def _parse(book: Any, matches: Mapping) -> Workbook:
                     )
                 )
         records.append(record)
+        by_index[_index(row.raw.get("_index"))].append(record)
         if kobo:
             by_uuid[str(kobo)].append(record)
 
     for kind in ("child", "health_worker"):
         for row, row_issues in rows.get(kind, []):
             uid, index = parent_key[kind, row.number]
-            parents = by_uuid.get(uid)
+            # People filling in the template link rows by number only.
+            parents = by_index.get(index) if template and index and not uid else by_uuid.get(uid)
             if not parents:
                 issues.append(
                     Issue(
@@ -531,7 +610,7 @@ def _parse(book: Any, matches: Mapping) -> Workbook:
                 )
                 continue
             # _parent_index only matters when a submission appears twice in one file.
-            parent = next((p for p in parents if str(p.row.raw.get("_index")) == index), parents[0])
+            parent = next((p for p in parents if _index(p.row.raw.get("_index")) == index), parents[0])
             (parent.children if kind == "child" else parent.workers).append(row)
             parent.errors += [i for i in row_issues if i.severity == "error"]
             issues += [i for i in row_issues if i.severity != "error"]
@@ -556,6 +635,10 @@ def _parse(book: Any, matches: Mapping) -> Workbook:
         record.content_hash = _hash(record, rematched)
 
     exported = book.properties.created
+    if template:  # unlike an export, a template is edited: what counts is when it was last saved
+        exported = max(filter(None, (exported, book.properties.modified)), default=None)
     if exported and exported.tzinfo is None:
         exported = exported.replace(tzinfo=UTC)
+    if template and exported:
+        exported = min(exported, datetime.now(UTC))
     return Workbook(exported, records, issues, columns, {k: len(v) for k, v in rows.items()})

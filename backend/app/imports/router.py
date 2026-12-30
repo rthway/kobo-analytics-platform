@@ -7,7 +7,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -17,7 +17,8 @@ from app.audit.service import record
 from app.auth.deps import Db, Principal, require
 from app.common.config import get_settings
 from app.common.spreadsheet import safe_cell
-from app.imports.parser import LOCKED, OPTIONAL_SHEETS, SHEETS, WorkbookError, check_mapping
+from app.imports import template
+from app.imports.parser import KEYS, LOCKED, OPTIONAL_SHEETS, SHEETS, UPDATABLE, WorkbookError, check_mapping
 from app.imports.service import get_dataset
 from app.imports.tasks import analyze_import, apply_import, inspect_import, upload_path
 from app.models import ImportBatch, ImportError_, User
@@ -35,6 +36,8 @@ class SheetMatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sheet: Name
     fields: dict[Name, Name] = Field(max_length=100)
+    # Fields allowed to change stored records. Leave out everywhere to update all of them.
+    update: list[Name] | None = Field(default=None, max_length=100)
 
 
 class MatchIn(BaseModel):
@@ -52,7 +55,13 @@ TARGETS = [
         "kind": kind,
         "optional": kind in OPTIONAL_SHEETS,
         "fields": [
-            {"name": name, "type": type_, "required": required, "automatic": name in LOCKED}
+            {
+                "name": name,
+                "type": type_,
+                "required": required,
+                "automatic": name in LOCKED,
+                "updatable": kind in UPDATABLE and name not in KEYS,
+            }
             for name, (_, type_, required, _) in fields.items()
         ],
     }
@@ -61,7 +70,7 @@ TARGETS = [
 
 
 class ConfirmIn(BaseModel):
-    mode: Literal["insert_only", "upsert"]
+    mode: Literal["insert_only", "upsert", "update_only"]
     create_missing_organizations: bool = False
 
 
@@ -161,6 +170,16 @@ def list_imports(
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.execute(query.order_by(ImportBatch.created_at.desc()).offset((page - 1) * page_size).limit(page_size))
     return {"total": total, "items": [_out(b, email) for b, email in rows]}
+
+
+@router.get("/template.xlsx", response_class=Response)
+def download_template(p: Importer, db: Db) -> Response:
+    """An empty workbook with the expected columns, for data that is not in KoboToolbox."""
+    return Response(
+        template.build(db, p.scope),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="nutrition-import-template.xlsx"'},
+    )
 
 
 @router.get("/{batch_id}")

@@ -43,7 +43,7 @@ Give the temporary password to the user privately. It is shown only once, and th
 
 A role does not set the area: a Province Administrator sees only the areas assigned to them. Give each person the smallest role and area they need.
 
-Only Super and National Administrators can import. A custom role with the import permission could too, so do not add it to one unless you mean to.
+Only Super and National Administrators can import or download the import template. A custom role with the import permission could too, so do not add it to one unless you mean to.
 
 Built-in roles cannot be edited. A Super Administrator can add others under **User Management → Roles → Add role**.
 
