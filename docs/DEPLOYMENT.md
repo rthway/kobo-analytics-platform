@@ -14,7 +14,7 @@ dc up -d --build --wait
 dc run --rm api python -m app.cli create-admin you@example.org "Your Name"
 ```
 
-Sign in with the printed temporary password. Then check the area codes under Organizations, turn on two-step verification, and import a file.
+Sign in with the printed temporary password. Then check the area codes under Organizations, turn on two-step verification, and import a file. Users, roles and lost passwords: [administrator guide](ADMIN_GUIDE.md).
 
 Open only ports 80 and 443. The database, Redis and API are on an internal network.
 

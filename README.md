@@ -12,7 +12,9 @@ docker compose up -d --build --wait
 docker compose run --rm api python -m app.cli create-admin you@example.org "Your Name"
 ```
 
-Open http://localhost:8080. API reference in development: `/api/docs`, or [docs/openapi.json](docs/openapi.json).
+Open http://localhost:8080 and sign in with that email and the temporary password the last command prints. There is no default login; see the [administrator guide](docs/ADMIN_GUIDE.md).
+
+API reference in development: `/api/docs`, or [docs/openapi.json](docs/openapi.json).
 
 ## Work on the code
 
@@ -25,6 +27,7 @@ cd frontend && npm ci && npm run dev                                            
 
 | | |
 |---|---|
+| [Administrator guide](docs/ADMIN_GUIDE.md) | First login, users, roles, forgotten passwords, settings |
 | [Dataset analysis](docs/DATASET_ANALYSIS.md) | What the source file contains, and its problems |
 | [Data dictionary](docs/DATA_DICTIONARY.md) | Every column |
 | [Import strategy](docs/IMPORT_STRATEGY.md) | Duplicates, updates, conflicts |

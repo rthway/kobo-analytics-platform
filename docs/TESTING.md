@@ -2,7 +2,7 @@
 
 | Suite | Covers | Run |
 |---|---|---|
-| Backend (108) | Real PostgreSQL as the restricted role: isolation, sign-in, imports, analytics, exports | `cd backend && python -m pytest -n 8` |
+| Backend (143) | Real PostgreSQL as the restricted role: isolation, sign-in, imports, analytics, exports | `cd backend && python -m pytest -n 8` |
 | Frontend (13) | Pages against a stubbed API | `cd frontend && npm test` |
 | End to end (5 runs) | Browser, queue and worker; desktop, tablet, mobile | `cd frontend && npx playwright test` |
 

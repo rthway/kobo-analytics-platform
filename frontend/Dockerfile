@@ -7,5 +7,9 @@ COPY public ./public
 COPY src ./src
 RUN npx vite build
 
-FROM nginxinc/nginx-unprivileged:stable-alpine
+FROM nginx/nginx-unprivileged:stable-alpine
+# The base image can lag behind Alpine security fixes.
+USER root
+RUN apk upgrade --no-cache
+USER 101
 COPY --from=build /build/dist /usr/share/nginx/html
