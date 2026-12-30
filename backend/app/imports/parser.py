@@ -8,14 +8,15 @@ import uuid
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from openpyxl import load_workbook
 
-NEPAL = timezone(timedelta(hours=5, minutes=45))
+from app.common.bs import NEPAL
+
 WHZ_LIMIT = 5  # WHO flags weight-for-height z-scores beyond +/-5 as implausible
 
 # source column -> (model attribute, type, required, sensitive)

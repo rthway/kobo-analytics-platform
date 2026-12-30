@@ -2,16 +2,20 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, X } from "lucide-react";
 import { useState } from "react";
 import { api } from "@/lib/api";
+import { formatBs } from "@/lib/bs";
 import { formatDate } from "@/lib/format";
 import { useLabels, useOrganizations, type FilterKey, type Filters } from "@/lib/hooks";
 import type { Organization } from "@/lib/types";
-import { Button, Field, Input, Select } from "./ui";
+import { DatePicker } from "./date-picker";
+import { Button, Field, Select } from "./ui";
 
 export const FILTER_NAMES: Record<FilterKey, string> = {
-  date_from: "From date", date_to: "To date", organization_id: "Area", sex: "Sex", age_group: "Age group (months)",
+  date_from: "From date (BS)", date_to: "To date (BS)", organization_id: "Area", sex: "Sex", age_group: "Age group (months)",
   final_status: "Screening status", muac_status: "MUAC status", wfh_status: "Weight-for-height status",
   measured_before: "Measured before", caste: "Caste / ethnicity", disability: "Disability", quality_flag: "Data quality",
 };
+/** "15 Poush 2083 BS (30 Dec 2026)" */
+export const describeDate = (date: string) => (formatBs(date) ? `${formatBs(date)} (${formatDate(date)})` : formatDate(date));
 const LEVELS = ["province", "district", "municipality", "ward"] as const;
 const LEVEL_NAMES = { province: "Province", district: "District", municipality: "Municipality", ward: "Ward" };
 
@@ -65,14 +69,14 @@ export function FilterBar({ filters, setFilter, clear }: { filters: Filters; set
   );
   const describe = (key: FilterKey, value: string) => {
     if (key === "organization_id") return organizations?.find((o) => o.id === value)?.name ?? "Selected area";
-    if (key.startsWith("date")) return formatDate(value);
+    if (key.startsWith("date")) return describeDate(value);
     return value === "any" ? "Any warning" : label(value);
   };
   return (
     <section aria-label="Filters" className="mb-4 rounded-lg border border-line bg-surface p-3">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
-        <Field label={FILTER_NAMES.date_from}>{(p) => <Input {...p} type="date" max={filters.date_to} value={filters.date_from ?? ""} onChange={(e) => setFilter("date_from", e.target.value)} />}</Field>
-        <Field label={FILTER_NAMES.date_to}>{(p) => <Input {...p} type="date" min={filters.date_from} value={filters.date_to ?? ""} onChange={(e) => setFilter("date_to", e.target.value)} />}</Field>
+        <Field label={FILTER_NAMES.date_from}>{(p) => <DatePicker id={p.id} max={filters.date_to} value={filters.date_from} onChange={(date) => setFilter("date_from", date)} />}</Field>
+        <Field label={FILTER_NAMES.date_to}>{(p) => <DatePicker id={p.id} min={filters.date_from} value={filters.date_to} onChange={(date) => setFilter("date_to", date)} />}</Field>
         <AreaFilter value={filters.organization_id} onChange={(id) => setFilter("organization_id", id)} />
         {select("sex")}
         {select("final_status")}

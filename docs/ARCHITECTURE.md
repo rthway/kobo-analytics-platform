@@ -34,6 +34,7 @@ The brief suggested five services and asked to avoid needless complexity. API an
 
 - **Tokens:** a 15-minute access token in memory; a rotating refresh token in an httpOnly, SameSite=Strict cookie. Reuse of an old refresh token ends the session.
 - **Masking happens in SQL**, so hidden values never leave the database. Masked columns cannot be searched or sorted.
+- **Nepali (BS) dates are calculated, never stored.** The database, API and web addresses use Gregorian dates; the date picker, reports and downloads convert them. Downloads add a "(BS)" column after every date, using the day in Nepal for times. BS month lengths follow no formula, so both sides use the same table for 2000-2090 BS (`bs_calendar.json`, taken from the MIT-licensed `nepali-datetime` package). It was compared with a second library: they differ by one day in 2062 (start of Jestha) and one in 2087 (start of Poush). Dates outside the table show no BS date. Check future years against the official calendar when it is published.
 - **Dashboard cache keys include the user's areas** and a counter that every import increases.
 - **Redis outage:** dashboards, browsing and sign-in keep working; new imports and exports return a clear error.
 - **Adding another form:** submission storage, history, areas, users and audit are generic. A form with different repeat groups needs a mapping in `imports/parser.py`, a table and a migration.

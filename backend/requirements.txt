@@ -11,6 +11,7 @@ argon2-cffi==25.1.0
 pyjwt==2.15.1
 pyotp==2.12.5
 cryptography==51.0.1
+packaging==26.4  # imported by kombu's Redis transport, which does not declare it
 openpyxl==3.1.5
 defusedxml==0.7.1
 python-multipart==0.0.37
