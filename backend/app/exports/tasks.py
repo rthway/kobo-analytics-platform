@@ -1,7 +1,7 @@
 import csv
 import logging
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -12,10 +12,11 @@ from sqlalchemy import select, update
 
 from app.audit.service import record
 from app.auth.deps import user_permissions, user_scope
+from app.common.bs import to_bs
 from app.common.config import get_settings
 from app.common.db import session_factory, set_scope
 from app.common.spreadsheet import safe_cell
-from app.datasets.query import Filters, record_query, visible_columns
+from app.datasets.query import Column, Filters, record_query, visible_columns
 from app.models import ExportJob, User
 from app.worker import celery
 
@@ -36,6 +37,25 @@ def _cell(value: Any) -> Any:
     elif isinstance(value, Decimal):
         value = float(value)
     return safe_cell(value)
+
+
+def _headers(columns: list[Column]) -> list[str]:
+    result = []
+    for c in columns:
+        result.append(c.label + (" (UTC)" if c.kind == "datetime" else ""))
+        if c.kind in ("date", "datetime"):
+            result.append(f"{c.label} (BS)")
+    return result
+
+
+def _row(columns: list[Column], values: Sequence[Any]) -> list[Any]:
+    """Each date is followed by its BS date. A masked date stays masked in both."""
+    result = []
+    for c, value in zip(columns, values, strict=True):
+        result.append(_cell(value))
+        if c.kind in ("date", "datetime"):
+            result.append(to_bs(value) if isinstance(value, date) else _cell(value))
+    return result
 
 
 def _write(path: Path, file_format: str, headers: list[str], rows: Iterator[list[Any]]) -> int:
@@ -85,11 +105,10 @@ def run_export(job_id: str) -> None:
             query = record_query(db, job.entity, Filters(**job.filters), scope, pii, columns)
             limit = get_settings().max_export_rows
             result = db.execute(query.limit(limit), execution_options={"yield_per": 1000})
-            rows = ([_cell(v) for v in tuple(r)[1:]] for r in result)
-            headers = [c.label + (" (UTC)" if c.kind == "datetime" else "") for c in columns]
+            rows = (_row(columns, tuple(r)[1:]) for r in result)
             path = export_path(job)
             path.parent.mkdir(parents=True, exist_ok=True)
-            count = _write(path, job.file_format, headers, rows)
+            count = _write(path, job.file_format, _headers(columns), rows)
             now = datetime.now(UTC)
             job.status, job.row_count, job.finished_at = "completed", count, now
             job.scope, job.includes_pii = list(scope), pii and any(c.pii for c in columns)

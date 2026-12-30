@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 
 from app.audit.service import record
 from app.auth.deps import Db, Principal, require
+from app.common.bs import NEPAL, to_bs
 from app.datasets.query import Filters, visible_columns
 from app.exports.tasks import export_path, run_export
 from app.models import ExportJob
@@ -102,4 +103,5 @@ def download(job_id: uuid.UUID, p: Exporter, db: Db) -> FileResponse:
         includes_personal_data=job.includes_pii,
     )
     db.commit()
-    return FileResponse(path, filename=f"{job.entity}-{job.created_at:%Y-%m-%d}.{job.file_format}")
+    day = job.created_at.astimezone(NEPAL).date()
+    return FileResponse(path, filename=f"{job.entity}-{day}-AD-{to_bs(day)}-BS.{job.file_format}")
