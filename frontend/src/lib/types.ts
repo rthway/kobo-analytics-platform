@@ -26,14 +26,24 @@ export interface User {
 }
 export interface Role { id: string; name: string; description: string; is_system: boolean; permissions: string[]; grantable: boolean }
 export interface Roles { roles: Role[]; permissions: { code: string; description: string }[] }
-export type ImportStatus = "analyzing" | "ready" | "queued" | "importing" | "completed" | "failed" | "cancelled";
+export type ImportStatus = "analyzing" | "matching" | "ready" | "queued" | "importing" | "completed" | "failed" | "cancelled";
 export interface ImportBatch {
   id: string; file_name: string; file_size: number; checksum: string; status: ImportStatus; mode: string | null;
   source_exported_at: string | null; total_records: number; inserted_records: number; updated_records: number;
   skipped_records: number; failed_records: number; error: string | null; created_at: string; finished_at: string | null;
   uploaded_by: string;
 }
+export type ColumnType = "number" | "date" | "text" | "empty";
+/** kind of record -> its sheet, and field -> column */
+export type FieldMapping = Record<string, { sheet: string; fields: Record<string, string> }>;
+export interface ImportTarget { kind: string; optional: boolean; fields: { name: string; type: string; required: boolean; automatic: boolean }[] }
 export interface ImportDetail extends ImportBatch {
+  targets: ImportTarget[];
+  layout: null | {
+    sheets: { name: string; columns: { name: string; type: ColumnType }[]; suggested: Record<string, Record<string, string>> }[];
+    selected: Record<string, string>;
+  };
+  field_mapping: FieldMapping | null;
   preview: null | {
     sheets: Record<string, number>;
     columns: Record<string, { name: string; mapped_to: string | null; is_new: boolean }[]>;

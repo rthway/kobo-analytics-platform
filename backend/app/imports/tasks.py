@@ -11,7 +11,7 @@ from app.common.config import get_settings
 from app.common.db import system_session
 from app.common.redis import bump_data_version
 from app.imports import service
-from app.imports.parser import WorkbookError, check_file, parse
+from app.imports.parser import WorkbookError, check_file, inspect, parse
 from app.models import ImportBatch, User
 from app.worker import celery
 
@@ -44,7 +44,12 @@ def _run(batch_id: uuid.UUID, expected: str, action: str) -> None:
             if not user.is_active or "import.run" not in user_permissions(user):
                 raise WorkbookError("The uploader no longer has permission to import")
             scope = user_scope(user)
-            book = parse(upload_path(batch_id))
+            if action == "inspect":
+                batch.layout = inspect(upload_path(batch_id), service.last_mapping(db, batch.dataset_id))
+                batch.status = "matching"
+                db.commit()
+                return
+            book = parse(upload_path(batch_id), batch.field_mapping)
             if action == "analyze":
                 service.preview(db, batch, book, scope)
                 batch.status = "ready"
@@ -86,15 +91,20 @@ def _run(batch_id: uuid.UUID, expected: str, action: str) -> None:
         _fail(batch_id, "The import failed unexpectedly. Nothing was saved.")
 
 
-@celery.task(name="imports.analyze")
-def analyze_import(batch_id: str) -> None:
+@celery.task(name="imports.inspect")
+def inspect_import(batch_id: str) -> None:
     key = uuid.UUID(batch_id)
     try:
         check_file(upload_path(key), get_settings().max_uncompressed_mb * 1024 * 1024)
     except WorkbookError as exc:
         _fail(key, str(exc))
         return
-    _run(key, "analyzing", "analyze")
+    _run(key, "analyzing", "inspect")
+
+
+@celery.task(name="imports.analyze")
+def analyze_import(batch_id: str) -> None:
+    _run(uuid.UUID(batch_id), "analyzing", "analyze")
 
 
 @celery.task(name="imports.apply")
@@ -114,10 +124,10 @@ def fail_stalled() -> None:
         ).all()
         forgotten = db.scalars(
             select(ImportBatch.id)
-            .where(ImportBatch.status == "ready", ImportBatch.updated_at < now - timedelta(days=7))
+            .where(ImportBatch.status.in_(("matching", "ready")), ImportBatch.updated_at < now - timedelta(days=7))
             .with_for_update(skip_locked=True)
         ).all()
     for batch_id in stalled:
         _fail(batch_id, "Processing stopped unexpectedly. Nothing was saved. Upload the file again.")
     for batch_id in forgotten:
-        _fail(batch_id, "The preview expired after 7 days without confirmation. Nothing was saved.")
+        _fail(batch_id, "The upload expired after 7 days without confirmation. Nothing was saved.")

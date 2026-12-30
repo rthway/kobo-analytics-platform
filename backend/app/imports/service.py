@@ -331,6 +331,20 @@ def apply(db: Session, batch: ImportBatch, book: Workbook, scope: Iterable[uuid.
     return geography.created
 
 
+def last_mapping(db: Session, dataset_id: uuid.UUID) -> dict | None:
+    """The matches of the latest finished import, offered as suggestions for the next file."""
+    return db.scalar(
+        select(ImportBatch.field_mapping)
+        .where(
+            ImportBatch.dataset_id == dataset_id,
+            ImportBatch.status == "completed",
+            ImportBatch.field_mapping.is_not(None),
+        )
+        .order_by(ImportBatch.finished_at.desc())
+        .limit(1)
+    )
+
+
 def register_fields(db: Session, batch: ImportBatch, book: Workbook) -> None:
     rows = []
     for sheet, columns in book.columns.items():
@@ -350,7 +364,19 @@ def register_fields(db: Session, batch: ImportBatch, book: Workbook) -> None:
                     "first_seen_batch_id": batch.id,
                 }
             )
-    db.execute(pg_insert(DatasetField).values(rows).on_conflict_do_nothing())
+    statement = pg_insert(DatasetField).values(rows)
+    new = statement.excluded
+    db.execute(
+        statement.on_conflict_do_update(
+            index_elements=["dataset_id", "sheet", "name"],
+            set_={
+                "mapped_to": new.mapped_to,
+                "is_required": new.is_required,
+                # A column once treated as personal stays so, whatever it is matched to later.
+                "is_sensitive": DatasetField.is_sensitive | new.is_sensitive,
+            },
+        )
+    )
 
 
 def get_dataset(db: Session) -> Dataset:

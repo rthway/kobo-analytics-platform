@@ -1101,6 +1101,67 @@
     }
    }
   },
+  "/api/imports/{batch_id}/mapping": {
+   "put": {
+    "tags": [
+     "imports"
+    ],
+    "summary": "Match Fields",
+    "description": "Save the confirmed matches and prepare the preview. Allowed again until the import is confirmed.",
+    "operationId": "match_fields_api_imports__batch_id__mapping_put",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "batch_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Batch Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MatchIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Match Fields Api Imports  Batch Id  Mapping Put"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/imports/{batch_id}/confirm": {
    "post": {
     "tags": [
@@ -3110,6 +3171,34 @@
     ],
     "title": "LoginIn"
    },
+   "MatchIn": {
+    "properties": {
+     "submission": {
+      "$ref": "#/components/schemas/SheetMatch"
+     },
+     "child": {
+      "$ref": "#/components/schemas/SheetMatch"
+     },
+     "health_worker": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SheetMatch"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "submission",
+     "child"
+    ],
+    "title": "MatchIn",
+    "description": "Which sheet holds each kind of record, and which column fills each field."
+   },
    "OrgIn": {
     "properties": {
      "name": {
@@ -3327,6 +3416,37 @@
      "platform_name"
     ],
     "title": "SettingsIn"
+   },
+   "SheetMatch": {
+    "properties": {
+     "sheet": {
+      "type": "string",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Sheet"
+     },
+     "fields": {
+      "additionalProperties": {
+       "type": "string",
+       "maxLength": 500,
+       "minLength": 1
+      },
+      "propertyNames": {
+       "maxLength": 500,
+       "minLength": 1
+      },
+      "type": "object",
+      "maxProperties": 100,
+      "title": "Fields"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "sheet",
+     "fields"
+    ],
+    "title": "SheetMatch"
    },
    "TokenOut": {
     "properties": {

@@ -70,6 +70,28 @@ WORKER_FIELDS: dict[str, tuple[str, str, bool, bool]] = {
     "hw_mobile": ("hw_mobile", "text", False, True),
 }
 SHEETS = {"submission": SUBMISSION_FIELDS, "child": CHILD_FIELDS, "health_worker": WORKER_FIELDS}
+OPTIONAL_SHEETS = {"health_worker"}
+LINK = "_submission__uuid"  # Kobo's own link from a repeat-group row to its submission
+# Written by Kobo itself, never renamed, and what duplicate detection relies on: always matched automatically.
+LOCKED = {"_id", "_uuid", "meta/rootUuid", "_submission_time"}
+# Other spellings suggested as a match. A person confirms every match before anything is imported.
+SIMILAR = {
+    "program_date": ("date", "screening_date"),
+    "palika": ("municipality", "local_level"),
+    "ward": ("ward_number",),
+    "child_sn": ("sn", "serial_number", "child_number"),
+    "child_name": ("name_of_child",),
+    "sex": ("gender",),
+    "dob": ("date_of_birth", "birth_date"),
+    "age_months": ("age", "age_in_months"),
+    "oedema": ("edema",),
+    "guardian_mobile": ("guardian_phone", "mobile"),
+    "hw_name": ("health_worker_name",),
+    "hw_post": ("health_worker_post", "post"),
+    "hw_mobile": ("health_worker_mobile", "health_worker_phone"),
+}
+TYPE_SAMPLE_ROWS = 100
+Mapping = dict[str, dict[str, Any]]  # sheet kind -> {"sheet": sheet name, "fields": {field: column}}
 # Export bookkeeping: changes between exports without the submission changing.
 VOLATILE = {"_index", "_parent_index", "_parent_table_name"}
 MAX_LENGTH = {"code": 50, "text": 500}
@@ -203,11 +225,144 @@ def _resolve(headers: list[str], fields: dict[str, tuple[str, str, bool, bool]])
     return result
 
 
-def _kind(headers: list[str]) -> str | None:
-    has = {h.rsplit("/", 1)[-1] for h in headers}
-    if "_submission__uuid" in headers:
-        return "child" if "child_sn" in has else "health_worker" if "hw_name" in has else None
-    return "submission" if {"_uuid", "province", "palika"} <= has else None
+def _plain(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.rsplit("/", 1)[-1].lower())
+
+
+def suggest(headers: list[str], kind: str, remembered: dict[str, str] | None = None) -> dict[str, str]:
+    """Best guess for each field: the last confirmed match, else the same name, else a similar name."""
+    result = _resolve(headers, SHEETS[kind])
+    for name, header in (remembered or {}).items():
+        if name in SHEETS[kind] and name not in LOCKED and header in headers:
+            result = {k: v for k, v in result.items() if v != header} | {name: header}
+    for name, (attribute, *_) in SHEETS[kind].items():
+        if name in result or name in LOCKED:
+            continue
+        names = {_plain(n) for n in (name, attribute, *SIMILAR.get(name, ()))}
+        matches = [h for h in headers if h and h not in result.values() and _plain(h) in names]
+        if len(matches) == 1:
+            result[name] = matches[0]
+    return result
+
+
+def _fits(headers: list[str], kind: str) -> bool:
+    """Whether a sheet can hold this kind at all: repeat groups carry Kobo's link, the main sheet does not."""
+    return LINK in headers if kind != "submission" else "_uuid" in headers and LINK not in headers
+
+
+def _choose_sheets(headers: dict[str, list[str]]) -> dict[str, str]:
+    """Pick the sheet with the most recognised columns for each kind."""
+    result: dict[str, str] = {}
+    for kind in SHEETS:
+        scores = {
+            name: len(suggest(columns, kind))
+            for name, columns in headers.items()
+            if name not in result.values() and _fits(columns, kind)
+        }
+        best = max(scores, key=lambda n: scores[n], default=None)
+        # A health-worker group is optional, so an unrelated repeat group must not be taken for it.
+        if best is not None and scores[best] > (0 if kind == "submission" else 1):
+            result[kind] = best
+    return result
+
+
+def _missing(kind: str, fields: dict[str, str]) -> list[str]:
+    return [name for name, spec in SHEETS[kind].items() if spec[2] and name not in fields]
+
+
+def _headers(cells: Any) -> list[str]:
+    return [str(h).strip() if h is not None else "" for h in cells]
+
+
+def _looks_like(values: list[Any]) -> str:
+    """What a column seems to hold. Only the type leaves this function, never a value."""
+    filled = [v for v in values if v is not None and str(v).strip()]
+    if not filled:
+        return "empty"
+    if all(isinstance(v, date) for v in filled):  # datetime is a date
+        return "date"
+    try:
+        for value in filled:
+            if isinstance(value, date | bool):
+                return "text"
+            Decimal(str(value).strip())
+    except InvalidOperation:
+        return "text"
+    return "number"
+
+
+def inspect(path: Path, remembered: Mapping | None = None) -> dict[str, Any]:
+    """List the sheets and columns of a file with suggested matches, without reading all its rows."""
+    book = _open(path)
+    try:
+        layout = []
+        for sheet in book.worksheets:
+            sheet.reset_dimensions()
+            rows = sheet.iter_rows(values_only=True, max_row=TYPE_SAMPLE_ROWS + 1)
+            headers = _headers(next(rows, ()))
+            if not any(_fits(headers, kind) for kind in SHEETS):
+                continue
+            _check_unique(sheet.title, headers)
+            sample = list(rows)
+            layout.append(
+                {
+                    "name": sheet.title,
+                    "columns": [
+                        {"name": h, "type": _looks_like([r[i] for r in sample if i < len(r)])}
+                        for i, h in enumerate(headers)
+                        if h
+                    ],
+                    "suggested": {
+                        kind: suggest(headers, kind, (remembered or {}).get(kind, {}).get("fields"))
+                        for kind in SHEETS
+                        if _fits(headers, kind)
+                    },
+                }
+            )
+    finally:
+        book.close()
+    if not any("submission" in s["suggested"] for s in layout) or not any("child" in s["suggested"] for s in layout):
+        raise WorkbookError(NOT_THE_FORM)
+    selected = _choose_sheets({s["name"]: [c["name"] for c in s["columns"]] for s in layout})
+    main = next(s for s in layout if s["name"] == selected.get("submission"))
+    absent = [f for f in _missing("submission", main["suggested"]["submission"]) if f in LOCKED]
+    if absent:
+        raise WorkbookError(f"The file is missing columns that KoboToolbox always adds: {', '.join(absent)}")
+    return {"sheets": layout, "selected": selected}
+
+
+def check_mapping(layout: dict[str, Any], mapping: Mapping) -> Mapping:
+    """Validate a person's matches against the file. Returns them with Kobo's own columns filled in."""
+    sheets = {s["name"]: s for s in layout["sheets"]}
+    result: Mapping = {}
+    for kind, known in SHEETS.items():
+        chosen = mapping.get(kind)
+        if chosen is None:
+            if kind in OPTIONAL_SHEETS:
+                continue
+            raise WorkbookError(f"Choose the sheet for '{kind}'")
+        sheet = sheets.get(chosen["sheet"])
+        if sheet is None or kind not in sheet["suggested"]:
+            raise WorkbookError(f"The sheet chosen for '{kind}' cannot be used for it")
+        if sheet["name"] in (r["sheet"] for r in result.values()):
+            raise WorkbookError("Each sheet can be used only once")
+        headers = [c["name"] for c in sheet["columns"]]
+        automatic = {k: v for k, v in _resolve(headers, known).items() if k in LOCKED}
+        fields = {k: v for k, v in chosen["fields"].items() if k not in LOCKED} | automatic
+        if not fields.keys() <= known.keys() or not set(fields.values()) <= set(headers):
+            raise WorkbookError(f"The matches for '{kind}' contain an unknown field or column")
+        if len(set(fields.values())) != len(fields):
+            raise WorkbookError(f"A column of '{kind}' is matched to more than one field")
+        if missing := _missing(kind, fields):
+            raise WorkbookError(f"Match the required fields of '{kind}': {', '.join(missing)}")
+        result[kind] = {"sheet": sheet["name"], "fields": fields}
+    return result
+
+
+def _check_unique(title: str, headers: list[str]) -> None:
+    named = [h for h in headers if h]
+    if len(named) != len(set(named)):
+        raise WorkbookError(f"The sheet '{title}' has repeated column names")
 
 
 def _read_row(number: int, raw: dict, mapping: dict, kind: str) -> tuple[Row, list[Issue]]:
@@ -253,7 +408,7 @@ def quality_flags(child: dict[str, Any], program_date: date | None) -> list[str]
     return flags
 
 
-def _hash(record: Record) -> str:
+def _hash(record: Record, rematched: dict[str, dict[str, str | None]]) -> str:
     def stable(raw: dict) -> dict:
         return {k: v for k, v in raw.items() if k not in VOLATILE}
 
@@ -262,40 +417,57 @@ def _hash(record: Record) -> str:
         sorted((stable(c.raw) for c in record.children), key=lambda r: json.dumps(r, sort_keys=True)),
         [stable(w.raw) for w in record.workers],
     ]
+    if rematched:  # the same cells stored in different fields are a different record
+        content.append(rematched)
     return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def parse(path: Path) -> Workbook:
+NOT_THE_FORM = (
+    "This does not look like the nutrition screening form. Export it from KoboToolbox as XLS "
+    "with all versions and 'XML values and headers'."
+)
+
+
+def _open(path: Path) -> Any:
     try:
-        book = load_workbook(path, read_only=True, data_only=True)
+        return load_workbook(path, read_only=True, data_only=True)
     except Exception as exc:  # openpyxl raises many types for damaged files
         raise WorkbookError("The workbook is damaged and cannot be read") from exc
+
+
+def parse(path: Path, mapping: Mapping | None = None) -> Workbook:
+    """Read every row using confirmed matches, or the suggested ones when none are given."""
+    if mapping is None:
+        layout = inspect(path)
+        sheets = {s["name"]: s for s in layout["sheets"]}
+        suggested = {
+            kind: {"sheet": name, "fields": sheets[name]["suggested"][kind]}
+            for kind, name in layout["selected"].items()
+        }
+        mapping = check_mapping(layout, suggested)
+    book = _open(path)
     try:
-        return _parse(book)
+        return _parse(book, mapping)
     finally:
         book.close()
 
 
-def _parse(book: Any) -> Workbook:
+def _parse(book: Any, matches: Mapping) -> Workbook:
     rows: dict[str, list[tuple[Row, list[Issue]]]] = {}
     parent_key: dict[tuple[str, int], tuple[str, str]] = {}
     columns: dict[str, dict[str, str | None]] = {}
-    for sheet in book.worksheets:
+    rematched: dict[str, dict[str, str | None]] = {}
+    for kind, match in matches.items():
+        sheet = book[match["sheet"]]
         sheet.reset_dimensions()
         iterator = sheet.iter_rows(values_only=True)
-        headers = [str(h).strip() if h is not None else "" for h in next(iterator, ())]
-        kind = _kind(headers)
-        if kind is None:
-            continue
-        if kind in rows:
-            raise WorkbookError(f"The workbook has more than one '{kind}' sheet")
+        headers = _headers(next(iterator, ()))
+        _check_unique(sheet.title, headers)
         named = [h for h in headers if h]
-        if len(named) != len(set(named)):
-            raise WorkbookError(f"The '{kind}' sheet has repeated column names")
-        mapping = _resolve(headers, SHEETS[kind])
-        missing = [s for s, spec in SHEETS[kind].items() if spec[2] and s not in mapping]
-        if missing:
-            raise WorkbookError(f"The '{kind}' sheet is missing required columns: {', '.join(missing)}")
+        mapping = match["fields"]
+        usual = _resolve(headers, SHEETS[kind])
+        if changed := {f: mapping.get(f) for f in SHEETS[kind] if mapping.get(f) != usual.get(f)}:
+            rematched[kind] = changed
         by_header = {h: SHEETS[kind][s][0] for s, h in mapping.items()}
         columns[kind] = {h: by_header.get(h) for h in named}
         rows[kind] = []
@@ -305,14 +477,8 @@ def _parse(book: Any) -> Workbook:
             raw = {h: c for h, c in zip(headers, cells, strict=False) if h}
             rows[kind].append(_read_row(number, raw, mapping, kind))
             if kind != "submission":
-                uid = str(raw.get("_submission__uuid") or "").strip().removeprefix("uuid:")
+                uid = str(raw.get(LINK) or "").strip().removeprefix("uuid:")
                 parent_key[kind, number] = uid, str(raw.get("_parent_index"))
-
-    if "submission" not in rows or "child" not in rows:
-        raise WorkbookError(
-            "This does not look like the nutrition screening form. Export it from KoboToolbox as XLS "
-            "with all versions and 'XML values and headers'."
-        )
 
     records: list[Record] = []
     issues: list[Issue] = []
@@ -386,7 +552,7 @@ def _parse(book: Any) -> Workbook:
                 )
             serials.add(sn)
             child.values["quality_flags"] = quality_flags(child.values, record.row.values["program_date"])
-        record.content_hash = _hash(record)
+        record.content_hash = _hash(record, rematched)
 
     exported = book.properties.created
     if exported and exported.tzinfo is None:

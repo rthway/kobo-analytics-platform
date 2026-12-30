@@ -17,6 +17,9 @@ test("import, explore and download", async ({ page }) => {
   await signIn(page);
   await page.getByRole("link", { name: "Data Import" }).click();
   await page.getByLabel(/Choose an .xlsx/).setInputFiles(E2E_WORKBOOK);
+  await expect(page.getByLabel("Column for weight")).toHaveValue("weight", { timeout: 20_000 });
+  await shot(page, "matching");
+  await page.getByRole("button", { name: "Confirm matches and preview" }).click();
   await expect(page.getByRole("heading", { name: "Preview" })).toBeVisible({ timeout: 20_000 });
   await shot(page, "import");
   await page.getByRole("button", { name: "Import 2 submissions" }).click();
@@ -28,7 +31,8 @@ test("import, explore and download", async ({ page }) => {
   await page.getByLabel("Screening status").selectOption("normal");
   await page.getByRole("button", { name: "Download" }).click();
   await page.getByRole("group", { name: "All columns" }).getByRole("menuitem", { name: "CSV" }).click();
-  const save = page.getByRole("button", { name: "Save file" }).first();
+  // Newest first: row 0 is the header. Older downloads may be listed below it.
+  const save = page.getByRole("region", { name: "Your downloads" }).getByRole("row").nth(1).getByRole("button", { name: "Save file" });
   await expect(save).toBeVisible({ timeout: 30_000 });
   const [file] = await Promise.all([page.waitForEvent("download"), save.click()]);
   expect(file.suggestedFilename()).toMatch(/^children-.*\.csv$/);

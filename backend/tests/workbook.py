@@ -56,15 +56,16 @@ def edited(original, **child_changes):
     return result
 
 
-def write(path, submissions, exported=EXPORTED, days_later=0, drop=()):
+def write(path, submissions, exported=EXPORTED, days_later=0, drop=(), rename=None):
+    """rename: {column: new header}, as when a question is renamed in the form."""
+    rename = rename or {}
     book = Workbook()
     main = book.active
     main.title = "National Nutrition Screening..."
     children, workers = book.create_sheet("child"), book.create_sheet("health_worker")
     headers = [h for h in MAIN if h not in drop]
-    main.append(headers)
-    children.append(CHILD)
-    workers.append(WORKER)
+    for sheet, names in ((main, headers), (children, CHILD), (workers, WORKER)):
+        sheet.append([rename.get(h, h) for h in names])
     child_index = worker_index = 0
     for index, s in enumerate(submissions, start=1):
         main.append([(s["main"] | {"_index": index}).get(h) for h in headers])

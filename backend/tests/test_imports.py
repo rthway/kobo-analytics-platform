@@ -11,6 +11,7 @@ from app.common.db import system_session
 from app.imports import service
 from app.imports.parser import parse
 from app.models import Child, HealthWorker, ImportBatch, Organization, Submission, SubmissionRevision
+from tests.conftest import accept_suggestions
 from tests.workbook import BHIMESHWOR, KALINCHOWK, child, edited, submission, write
 
 PARSA = ("madhesh", "parsa", "parsa_bahudarmai_m")
@@ -204,6 +205,8 @@ def test_same_file_cannot_be_processed_twice_at_once(admin, tmp_path):
     first = admin.post("/api/imports", files={"file": ("f.xlsx", content)}).json()["id"]
     assert admin.post("/api/imports", files={"file": ("f.xlsx", content)}).status_code == 409
     body = {"mode": "upsert"}
+    assert admin.post(f"/api/imports/{first}/confirm", json=body).status_code == 409  # fields not matched yet
+    assert accept_suggestions(admin, first).status_code == 202
     assert admin.post(f"/api/imports/{first}/confirm", json=body).status_code == 202
     assert admin.post(f"/api/imports/{first}/confirm", json=body).status_code == 409
     assert count(Submission) == 1
@@ -240,6 +243,97 @@ def test_quality_flags(admin, upload):
     }
 
 
+def send(client, tmp_path, submissions, **options):
+    content = write(tmp_path / "m.xlsx", submissions, **options).read_bytes()
+    return client.post("/api/imports", files={"file": ("m.xlsx", content)}).json()["id"]
+
+
+def test_fields_must_be_matched_before_anything_is_read_or_saved(admin, tmp_path):
+    batch = send(admin, tmp_path, [submission()])
+    result = admin.get(f"/api/imports/{batch}").json()
+    assert (result["status"], result["preview"], result["field_mapping"]) == ("matching", None, None)
+    child_sheet = next(s for s in result["layout"]["sheets"] if s["name"] == result["layout"]["selected"]["child"])
+    assert child_sheet["suggested"]["child"]["weight"] == "weight"
+    types = {c["name"]: c["type"] for c in child_sheet["columns"]}
+    assert (types["weight"], types["zscore"], types["dob"], types["sex"]) == ("number", "number", "date", "text")
+    assert types["previous_status"] == "empty"
+    assert "Synthetic" not in str(result) and "9800000000" not in str(result)  # column names only, no values
+    assert count(Submission) == 0
+
+
+def test_renamed_columns_are_matched_by_hand_and_remembered(admin, upload):
+    rename = {"weight": "Body mass", "sex": "Gender"}
+
+    def by_hand(mapping):
+        fields = mapping["child"]["fields"]
+        assert "weight" not in fields and fields["sex"] == "Gender"  # similar names are suggested, others are not
+        fields["weight"] = "Body mass"
+
+    assert upload(admin, [submission()], rename=rename, change=by_hand)["inserted_records"] == 1
+    with system_session() as db:
+        c = db.scalars(select(Child)).one()
+    assert (float(c.weight_kg), c.sex, c.raw["Body mass"]) == (9, "female", 9)
+
+    def remembered(mapping):
+        assert mapping["child"]["fields"]["weight"] == "Body mass"
+
+    assert upload(admin, [submission()], rename=rename, change=remembered)["inserted_records"] == 1
+
+
+def test_correcting_a_match_updates_stored_records_from_a_newer_export(admin, upload):
+    data = [submission()]
+    upload(admin, data, change=lambda m: m["child"]["fields"].pop("weight"))
+    with system_session() as db:
+        assert db.scalars(select(Child.weight_kg)).one() is None
+    assert upload(admin, data, days_later=1)["updated_records"] == 1
+    with system_session() as db:
+        assert float(db.scalars(select(Child.weight_kg)).one()) == 9
+    assert upload(admin, data, days_later=2)["skipped_records"] == 1
+
+
+def test_matches_can_be_changed_after_the_preview_but_not_after_confirming(admin, upload):
+    batch = upload(admin, [submission()], confirm=False)["id"]
+    swap = accept_suggestions(admin, batch, lambda m: m["child"]["fields"].update(height="weight", weight="height"))
+    assert swap.status_code == 202
+    assert admin.post(f"/api/imports/{batch}/confirm", json={"mode": "upsert"}).status_code == 202
+    with system_session() as db:
+        assert float(db.scalars(select(Child.weight_kg)).one()) == 75
+    assert accept_suggestions(admin, batch).status_code == 409
+
+
+def test_invalid_matches_are_refused(admin, login, tmp_path):
+    batch = send(admin, tmp_path, [submission()])
+
+    def attempt(change):
+        response = accept_suggestions(admin, batch, change)
+        assert response.status_code == 422, response.text
+        return str(response.json()["detail"])
+
+    assert "province" in attempt(lambda m: m["submission"]["fields"].pop("province"))
+    assert "more than one" in attempt(lambda m: m["child"]["fields"].update(weight="height"))
+    assert "unknown" in attempt(lambda m: m["child"]["fields"].update(weight="no such column"))
+    assert "unknown" in attempt(lambda m: m["child"]["fields"].update(organization_id="caste"))
+    assert "cannot be used" in attempt(lambda m: m["child"].update(sheet=m["submission"]["sheet"]))
+    assert "only once" in attempt(lambda m: m["health_worker"].update(sheet="child", fields={}))
+    attempt(lambda m: m.pop("child"))
+    other = login("Super Administrator", "nepal")
+    assert accept_suggestions(other, batch).status_code == 403
+    # Kobo's own identifiers are always matched automatically, whatever is sent.
+    assert accept_suggestions(admin, batch, lambda m: m["submission"]["fields"].pop("_uuid")).status_code == 202
+    assert admin.get(f"/api/imports/{batch}").json()["field_mapping"]["submission"]["fields"]["_uuid"] == "_uuid"
+
+
+def test_the_health_worker_sheet_is_optional(admin, upload):
+    assert upload(admin, [submission()], change=lambda m: m.pop("health_worker"))["inserted_records"] == 1
+    assert (count(Child), count(HealthWorker)) == (1, 0)
+
+
+def test_an_unfinished_match_can_be_cancelled(admin, tmp_path):
+    batch = send(admin, tmp_path, [submission()])
+    assert admin.post(f"/api/imports/{batch}/cancel").status_code == 204
+    assert not list(get_settings().uploads_dir.glob(f"{batch}*"))
+
+
 def test_import_history_is_complete(admin, upload):
     batch = upload(admin, [submission()])["id"]
     item = admin.get("/api/imports").json()["items"][0]
@@ -247,7 +341,7 @@ def test_import_history_is_complete(admin, upload):
     assert item["status"] == "completed" and item["finished_at"]
     log = admin.get("/api/audit-logs", params={"action": "import"}).json()["items"]
     actions = {a["action"] for a in log if a["target_id"] == batch}
-    assert actions == {"import.uploaded", "import.confirmed", "import.completed"}
+    assert actions == {"import.uploaded", "import.matched", "import.confirmed", "import.completed"}
     with system_session() as db:
         assert db.scalars(select(Submission.first_batch_id)).one() == db.scalars(select(ImportBatch.id)).one()
 
@@ -263,6 +357,7 @@ def test_the_real_export_is_understood(admin):
     assert book.records[0].children[0].values["quality_flags"] == ["zscore_implausible"]
     response = admin.post("/api/imports", files={"file": (REAL[0].name, REAL[0].read_bytes())})
     batch = response.json()["id"]
+    assert accept_suggestions(admin, batch).status_code == 202
     body = {"mode": "upsert", "create_missing_organizations": True}
     assert admin.post(f"/api/imports/{batch}/confirm", json=body).status_code == 202
     assert admin.get(f"/api/imports/{batch}").json()["inserted_records"] == 1
