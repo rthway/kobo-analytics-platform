@@ -17,7 +17,7 @@ export_jobs      audit_logs      application_settings
 - **Areas are one table with a parent link** plus `path`, the list of ids from the root. "Inside my area" is `path && my_ids`, one indexed test at any depth. Moving an area rewrites `path` only; records are untouched.
 - **A submission points to the lowest registered area.** Unregistered wards stay at municipality level and move down automatically when the ward is added.
 - **Children and health workers repeat `organization_id`** so row-level security needs no join. A composite foreign key with cascading update keeps it equal to the submission's.
-- **JSONB is used only for** original rows (`raw`), history snapshots, import previews, export filters, audit details and settings.
+- **JSONB is used only for** original rows (`raw`), history snapshots, import previews and field matches, export filters, audit details and settings.
 - **`submission_revisions`** receives the complete previous state before any update.
 
 ## Uniqueness

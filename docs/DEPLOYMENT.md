@@ -2,7 +2,7 @@
 
 **Requirements:** a Linux server (4 CPU, 8 GB RAM, encrypted disk), Docker Engine with Compose 2.24+, a domain name and a TLS certificate. Users need Chrome or Edge 111+, Firefox 128+ or Safari 16.4+.
 
-> The container setup was written on a computer without Docker. Its parts were tested separately (see TESTING.md), but the images have **not been built yet**. Rehearse on a test server, or let the CI `stack` job do it, before relying on it.
+> The container setup was written on a computer without Docker. The CI `stack` job builds the images and tests them on every push; check that it is green. Still rehearse on a test server, because TLS and backups are not part of that job.
 
 ## Install
 
