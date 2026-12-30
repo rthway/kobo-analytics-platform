@@ -1,0 +1,37 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+# personal data: source workbooks, uploads, exports, dumps
+*.xlsx
+*.xls
+*.csv
+*.dump
+*.sql.gz
+*.enc
+/data/
+/storage/
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+# node
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+# os / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
