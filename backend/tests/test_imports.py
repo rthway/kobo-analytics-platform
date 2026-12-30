@@ -6,11 +6,13 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select
 
+from app.auth.permissions import ROLES
+from app.cli import seed
 from app.common.config import get_settings
 from app.common.db import system_session
 from app.imports import service
 from app.imports.parser import parse
-from app.models import Child, HealthWorker, ImportBatch, Organization, Submission, SubmissionRevision
+from app.models import Child, HealthWorker, ImportBatch, Organization, Permission, Role, Submission, SubmissionRevision
 from tests.conftest import accept_suggestions
 from tests.workbook import BHIMESHWOR, KALINCHOWK, child, edited, submission, write
 
@@ -139,7 +141,7 @@ def test_alias_maps_a_different_spelling(admin, upload, orgs):
 
 
 def test_importers_are_limited_to_their_area(login, upload, other_province):
-    district = login("District Administrator", "dolakha")
+    district = login("National Administrator", "dolakha")
     result = upload(district, [submission(), submission(PARSA)])
     assert (result["inserted_records"], result["failed_records"]) == (1, 1)
     assert result["issues"][0]["code"] == "outside_scope"
@@ -150,19 +152,35 @@ def test_a_record_cannot_be_pulled_in_from_another_area(login, upload, other_pro
     upload(login("Super Administrator", "nepal"), [s])
     stolen = edited(s)
     stolen["main"] |= dict(zip(("province", "district", "palika"), BHIMESHWOR, strict=True))
-    result = upload(login("District Administrator", "dolakha"), [stolen], days_later=1)
+    result = upload(login("National Administrator", "dolakha"), [stolen], days_later=1)
     assert (result["updated_records"], result["failed_records"]) == (0, 1)
 
 
-def test_only_importers_can_import(login, tmp_path):
+@pytest.mark.parametrize("role", ROLES)
+def test_only_super_and_national_administrators_can_import(login, tmp_path, role):
+    client = login(role, "nepal")
     content = write(tmp_path / "f.xlsx", [submission()]).read_bytes()
-    for role in ("Municipality Administrator", "Data Viewer", "Data Analyst"):
-        response = login(role, "dolakha").post("/api/imports", files={"file": ("f.xlsx", content)})
-        assert response.status_code == 403, role
+    status = client.post("/api/imports", files={"file": ("f.xlsx", content)}).status_code
+    allowed = role in ("Super Administrator", "National Administrator")
+    assert status == (202 if allowed else 403)
+    assert client.get("/api/imports").status_code == (200 if allowed else 403)
 
 
-def test_district_admin_cannot_create_areas(login, upload):
-    district = login("District Administrator", "dolakha")
+def test_seed_removes_import_from_roles_of_older_installations(login):
+    client = login("District Administrator", "dolakha")
+    with system_session() as db:
+        role = db.scalars(select(Role).where(Role.name == "District Administrator")).one()
+        role.permissions.append(db.get(Permission, "import.run"))
+        db.commit()
+    assert client.get("/api/imports").status_code == 200
+    with system_session() as db:
+        seed(db)
+    assert client.get("/api/imports").status_code == 403
+
+
+def test_importer_without_organization_rights_cannot_create_areas(admin, login, upload):
+    assert admin.post("/api/roles", json={"name": "Importer", "permissions": ["import.run"]}).status_code == 201
+    district = login("Importer", "dolakha")
     batch = upload(district, [submission()], confirm=False)["id"]
     body = {"mode": "upsert", "create_missing_organizations": True}
     assert district.post(f"/api/imports/{batch}/confirm", json=body).status_code == 403

@@ -129,12 +129,19 @@ def test_administrators_see_and_change_only_users_in_their_area(demo, sign_in, n
         assert actors <= inside
 
 
-def test_import_cannot_write_into_another_area(demo, sign_in, upload):
-    client = sign_in("district.a1")
-    own, sibling = ("demo_a", "demo_a1", "demo_a1_south"), ("demo_a", "demo_a2", "demo_a2_east")
-    result = upload(client, [workbook.submission(own), workbook.submission(sibling)])
-    assert (result["inserted_records"], result["failed_records"]) == (1, 1)
-    assert ids(sign_in("district.a2"), "submissions") == demo.expected("submissions", demo.codes["demo_a2"])
+def test_national_import_reaches_only_the_area_it_is_for(demo, sign_in, upload):
+    before = demo.expected("submissions", demo.codes["demo_a2"])
+    result = upload(sign_in("national"), [workbook.submission(("demo_a", "demo_a2", "demo_a2_east"))])
+    assert result["inserted_records"] == 1
+    assert len(ids(sign_in("district.a2"), "submissions")) == len(before) + 1
+    assert ids(sign_in("district.a1"), "submissions") == demo.expected("submissions", demo.codes["demo_a1"])
+
+
+@pytest.mark.parametrize("name", [n for n in USERS if n != "national"])
+def test_local_users_cannot_import(demo, sign_in, name, tmp_path):
+    content = workbook.write(tmp_path / "f.xlsx", [workbook.submission()]).read_bytes()
+    response = sign_in(name).post("/api/imports", files={"file": ("f.xlsx", content)})
+    assert response.status_code == 403
 
 
 def test_demo_is_refused_in_production_and_when_repeated(demo, monkeypatch):
