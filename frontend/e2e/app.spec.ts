@@ -28,6 +28,11 @@ test("import, explore and download", async ({ page }) => {
   await page.getByRole("link", { name: "Data Explorer" }).click();
   await page.getByLabel("Search", { exact: true }).fill("Synthetic Child 2");
   await expect(page.getByRole("region", { name: "Children" })).toContainText("Synthetic Child 2");
+  for (const rows of ["500", "100000"]) {
+    await page.getByLabel("Rows per page").selectOption(rows);
+    await expect(page.locator('[aria-busy="false"]')).toBeVisible();
+    await expect(page.getByRole("region", { name: "Children" })).toContainText("Synthetic Child 2");
+  }
   await page.getByLabel("Screening status").selectOption("normal");
   await page.getByLabel("From date (BS)").click();
   await page.getByLabel("Year (BS)").selectOption("2082");

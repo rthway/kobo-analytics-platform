@@ -122,6 +122,20 @@ describe("data explorer", () => {
       entity: "children", file_format: "csv", filters: { sex: "female" }, columns: ["sex", "final_status", "quality_flags"],
     });
   });
+  it("offers pages of up to 100,000 rows, requesting only the columns shown and drawing only some rows", async () => {
+    const many = { ...records, total: 100_000, items: Array.from({ length: 5000 }, (_, i) => ({ ...records.items[0], id: `r${i}` })) };
+    const calls = serve({ "GET /data/children": (_: unknown, url: URL) => (url.searchParams.get("page_size") === "5000" ? many : records) });
+    const user = open("/data");
+    await screen.findByText("Hidden");
+    const size = screen.getByLabelText("Rows per page");
+    expect(within(size).getAllByRole("option").map((o) => (o as HTMLOptionElement).value)).toEqual(["25", "50", "100", "200", "500", "1000", "5000", "20000", "100000"]);
+    await user.selectOptions(size, "5000");
+    expect(await screen.findByText("Page 1 of 20")).toBeVisible();
+    const last = calls.filter((c) => c.key === "GET /data/children").at(-1)!.url.searchParams;
+    expect([last.get("page_size"), last.getAll("columns")]).toEqual(["5000", ["child_name", "sex", "final_status", "quality_flags"]]);
+    expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "5001");
+    expect(screen.getAllByRole("row").length).toBeLessThan(200);
+  });
 });
 
 describe("Nepali dates", () => {

@@ -1691,11 +1691,7 @@
       "description": "Successful Response",
       "content": {
        "application/json": {
-        "schema": {
-         "type": "object",
-         "additionalProperties": true,
-         "title": "Response List Records Api Data  Entity  Get"
-        }
+        "schema": {}
        }
       }
      },

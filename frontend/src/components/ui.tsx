@@ -2,7 +2,7 @@ import * as RadixDialog from "@radix-ui/react-dialog";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { AlertTriangle, ChevronLeft, ChevronRight, Inbox, Loader2, X } from "lucide-react";
-import { useId, type ComponentProps, type ReactNode } from "react";
+import { useId, type ComponentProps, type ReactNode, type Ref } from "react";
 import { cn, formatNumber } from "@/lib/format";
 
 const button = cva(
@@ -127,9 +127,9 @@ export function Dialog({ open, onClose, title, description, children }: { open: 
   );
 }
 
-export const Table = ({ label, children }: { label: string; children: ReactNode }) => (
-  <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label={label}>
-    <table className="w-full border-collapse text-left [&_td]:border-t [&_td]:border-line [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2 [&_th]:text-xs [&_th]:font-semibold [&_th]:whitespace-nowrap [&_th]:text-ink-2">
+export const Table = ({ label, children, className, scrollRef, rowCount }: { label: string; children: ReactNode; className?: string; scrollRef?: Ref<HTMLDivElement>; rowCount?: number }) => (
+  <div ref={scrollRef} className={cn("relative overflow-x-auto", className)} tabIndex={0} role="region" aria-label={label}>
+    <table aria-rowcount={rowCount} className="w-full border-collapse text-left [&_td]:border-t [&_td]:border-line [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2 [&_th]:text-xs [&_th]:font-semibold [&_th]:whitespace-nowrap [&_th]:text-ink-2">
       {children}
     </table>
   </div>
