@@ -1,0 +1,119 @@
+# Local stack: http://localhost:8080. Production adds docker-compose.prod.yml.
+name: kobo-analytics
+
+x-backend: &backend
+  build: ./backend
+  image: kobo-backend:${VERSION:-local}
+  environment: &backend-env
+    ENVIRONMENT: development
+    DATABASE_URL: postgresql+psycopg://kobo_app:${DB_APP_PASSWORD:?}@postgres:5432/kobo
+    REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
+    SECRET_KEY: ${SECRET_KEY:?}
+    COOKIE_SECURE: "false"
+    MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
+    MAX_EXPORT_ROWS: ${MAX_EXPORT_ROWS:-500000}
+  volumes: [storage:/storage]
+  tmpfs: [/tmp]
+  networks: [internal]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    migrate: { condition: service_completed_successfully }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    networks: [internal]
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kobo_owner -d kobo -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:8-alpine
+    # noeviction: this Redis also holds the job queue, which must never be dropped to make room.
+    command: ["sh", "-c", 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    volumes: [redisdata:/data]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    command: ["sh", "-c", "alembic upgrade head && python -m app.cli seed"]
+    environment:
+      <<: *backend-env
+      MIGRATION_DATABASE_URL: postgresql+psycopg://kobo_owner:${DB_OWNER_PASSWORD:?}@postgres:5432/kobo
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health/ready', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "app.worker:celery", "worker", "--concurrency", "2", "--loglevel", "info"]
+    stop_grace_period: 5m
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.cli", "worker-health"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
+
+  beat:
+    <<: *backend
+    command: ["celery", "-A", "app.worker:celery", "beat", "--loglevel", "info", "--schedule", "/tmp/beat", "--pidfile", ""]
+
+  web:
+    build: ./frontend
+    image: kobo-web:${VERSION:-local}
+    ports: ["127.0.0.1:8080:8080"]
+    volumes:
+      - ./infrastructure/nginx/dev.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./infrastructure/nginx/http.conf:/etc/nginx/snippets/http.conf:ro
+      - ./infrastructure/nginx/app.conf:/etc/nginx/snippets/app.conf:ro
+      - ./infrastructure/nginx/proxy.conf:/etc/nginx/snippets/proxy.conf:ro
+    networks: [internal, edge]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+networks:
+  edge:
+  internal: { internal: true }  # database, Redis and API have no route to or from the internet
+
+volumes:
+  pgdata:
+  redisdata:
+  storage:
