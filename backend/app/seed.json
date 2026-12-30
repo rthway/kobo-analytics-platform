@@ -1,0 +1,16 @@
+{
+  "dataset": { "code": "nutrition_screening", "name": "National Nutrition Screening Program" },
+  "organizations": {
+    "name": "Nepal", "code": "nepal", "type": "national",
+    "children": [{
+      "name": "Bagmati Province", "code": "bagmati", "type": "province",
+      "children": [{
+        "name": "Dolakha District", "code": "dolakha", "type": "district",
+        "children": [
+          { "name": "Bhimeshwor Municipality", "code": "dolakha_bhimeshwor_m", "type": "municipality" },
+          { "name": "Kalinchowk Municipality", "code": "dolakha_kalinchowk_m", "type": "municipality" }
+        ]
+      }]
+    }]
+  }
+}
