@@ -17,6 +17,7 @@ os.environ |= {
     "STORAGE_DIR": tempfile.mkdtemp(prefix="kobo-test-"),
     "CELERY_EAGER": "true",
     "COOKIE_SECURE": "false",
+    "LOGIN_RATE_PER_MINUTE": "20",
     "SECRET_KEY": "test-secret-key-that-is-long-enough-for-tests",
 }
 

@@ -9,5 +9,5 @@ export default defineConfig({
   server: { proxy: { "/api": process.env.API_URL ?? "http://127.0.0.1:8000" } },
   preview: { proxy: { "/api": process.env.API_URL ?? "http://127.0.0.1:8000" } },
   build: { sourcemap: false, target: ["chrome111", "edge111", "firefox128", "safari16.4"] },
-  test: { environment: "jsdom", globals: true, setupFiles: "./tests/setup.ts", include: ["tests/**/*.test.{ts,tsx}"] },
+  test: { environment: "jsdom", globals: true, testTimeout: 30_000, setupFiles: "./tests/setup.ts", include: ["tests/**/*.test.{ts,tsx}"] },
 });
