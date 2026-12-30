@@ -1,18 +1,22 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
-import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type VisibilityState } from "@tanstack/react-table";
+import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type Row, type VisibilityState } from "@tanstack/react-table";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, Check, Columns3, Download, EyeOff } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { FilterBar } from "@/components/filters";
 import { Alert, Badge, Button, Card, Empty, Failed, Input, Loading, PageHeader, Pager, Select, Table } from "@/components/ui";
 import { api, query } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { cn, formatDate, formatTime } from "@/lib/format";
+import { cn, formatDate, formatNumber, formatTime } from "@/lib/format";
 import { useFilters, useLabels } from "@/lib/hooks";
 import type { Column, Records } from "@/lib/types";
 
 const ENTITIES = { children: "Children", submissions: "Submissions", health_workers: "Health workers" };
+const PAGE_SIZES = [25, 50, 100, 200, 500, 1000, 5000, 20_000, 100_000];
+/** Above this, only the rows on screen are drawn and only the columns shown are requested. */
+const LARGE = 200;
 const HIDDEN_AT_FIRST: VisibilityState = {
   province: false, district: false, dob: false, height_cm: false, weight_kg: false,
   caste: false, disability: false, previous_status: false, method: false, height_corrected_cm: false, wfh_status: false, oedema: false,
@@ -27,6 +31,24 @@ function Cell({ column, value, label }: { column: Column; value: unknown; label:
   if (column.kind === "datetime") return formatTime(String(value));
   if (column.kind === "code") return column.key === "final_status" && value !== "normal" ? <Badge tone="danger">{label(String(value))}</Badge> : label(String(value));
   return column.kind === "number" ? String(Number(value)) : String(value);
+}
+
+type RecordRow = Row<Record<string, unknown>>;
+const cells = (row: RecordRow) => row.getVisibleCells().map((c) => <td key={c.id} className="whitespace-nowrap">{flexRender(c.column.columnDef.cell, c.getContext())}</td>);
+
+/** Draws the rows near the visible part of the scroll area; empty rows above and below keep the scrollbar right. */
+function VirtualRows({ rows, scroll }: { rows: RecordRow[]; scroll: RefObject<HTMLDivElement | null> }) {
+  const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => scroll.current, estimateSize: () => 37, overscan: 20, getItemKey: (i) => rows[i]!.id });
+  const shown = virtual.getVirtualItems();
+  const before = shown[0]?.start ?? 0;
+  const after = virtual.getTotalSize() - (shown.at(-1)?.end ?? 0);
+  return (
+    <tbody>
+      {before > 0 && <tr aria-hidden style={{ height: before }} />}
+      {shown.map((v) => <tr key={v.key} ref={virtual.measureElement} data-index={v.index} aria-rowindex={v.index + 2} className="hover:bg-muted/50">{cells(rows[v.index]!)}</tr>)}
+      {after > 0 && <tr aria-hidden style={{ height: after }} />}
+    </tbody>
+  );
 }
 
 export default function Explorer() {
@@ -59,12 +81,25 @@ export default function Explorer() {
     return () => clearTimeout(timer);
   });
 
-  const request = { ...filters, search: term, sort: sort?.key, direction: sort?.direction, page, page_size: pageSize };
+  const large = pageSize > LARGE;
+  const scroll = useRef<HTMLDivElement>(null);
+  const [known, setKnown] = useState<{ entity: string; keys: string[] } | null>(null);
+  const wanted = large && known?.entity === entity ? known.keys.filter((k) => visibility[k] !== false) : undefined;
+  const request = { ...filters, search: term, sort: sort?.key, direction: sort?.direction, page, page_size: pageSize, columns: wanted };
   const { data, error, refetch, isPlaceholderData } = useQuery({
     queryKey: ["records", entity, request],
     queryFn: () => api.get<Records>(`/data/${entity}${query(request)}`),
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === entity ? keepPreviousData(previous) : undefined),
+    // Large pages are not kept once left, nor compared row by row with the previous one.
+    ...(large && { gcTime: 0, structuralSharing: false }),
   });
+  useEffect(() => {
+    if (data && !isPlaceholderData) setKnown((k) => (k?.entity === entity ? k : { entity, keys: data.columns.map((c) => c.key) }));
+  }, [data, isPlaceholderData, entity]);
+  const place = JSON.stringify({ ...request, entity, columns: undefined });
+  useEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = 0;
+  }, [place]);
   const columns = useMemo<ColumnDef<Record<string, unknown>>[]>(
     () => (data?.columns ?? []).map((c) => ({ id: c.key, accessorFn: (row) => row[c.key], header: c.label, cell: (info) => <Cell column={c} value={info.getValue()} label={label} /> })),
     [data?.columns, label],
@@ -73,6 +108,8 @@ export default function Explorer() {
     data: data?.items ?? [], columns, state: { columnVisibility: visibility }, onColumnVisibilityChange: setVisibility,
     getCoreRowModel: getCoreRowModel(), manualPagination: true, manualSorting: true, getRowId: (row) => String(row.id),
   });
+  const { rows } = table.getRowModel();
+  const drawAll = rows.length <= LARGE;
   const exportJob = useMutation({
     mutationFn: ({ file_format, all }: { file_format: string; all: boolean }) =>
       api.post("/exports", { entity, file_format, filters, columns: all ? [] : table.getVisibleLeafColumns().map((c) => c.id) }),
@@ -125,14 +162,14 @@ export default function Explorer() {
             {Object.entries(ENTITIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </Select>
           <Input aria-label="Search" type="search" className="min-w-40 flex-1" maxLength={100} placeholder="Search these records" value={search} onChange={(e) => setSearch(e.target.value)} />
-          <Select aria-label="Rows per page" className="w-28" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
-            {[25, 50, 100, 200].map((n) => <option key={n} value={n}>{n} rows</option>)}
+          <Select aria-label="Rows per page" className="w-36" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
+            {PAGE_SIZES.map((n) => <option key={n} value={n}>{formatNumber(n)} rows</option>)}
           </Select>
         </div>
         {error ? <Failed error={error} retry={() => void refetch()} /> : !data ? <Loading /> : !data.items.length ? <Empty>No records match these filters</Empty> : (
           <div className={cn("transition-opacity", isPlaceholderData && "opacity-60")} aria-busy={isPlaceholderData}>
-            <Table label={ENTITIES[entity]}>
-              <thead>
+            <Table label={ENTITIES[entity]} scrollRef={scroll} rowCount={drawAll ? undefined : rows.length + 1} className={drawAll ? undefined : "max-h-[70dvh] overflow-y-auto"}>
+              <thead className={drawAll ? undefined : "sticky top-0 z-10 bg-surface shadow-sm"}>
                 {table.getHeaderGroups().map((group) => (
                   <tr key={group.id}>
                     {group.headers.map((h) => {
@@ -152,11 +189,7 @@ export default function Explorer() {
                   </tr>
                 ))}
               </thead>
-              <tbody>
-                {table.getRowModel().rows.map((row) => (
-                  <tr key={row.id} className="hover:bg-muted/50">{row.getVisibleCells().map((c) => <td key={c.id} className="whitespace-nowrap">{flexRender(c.column.columnDef.cell, c.getContext())}</td>)}</tr>
-                ))}
-              </tbody>
+              {drawAll ? <tbody>{rows.map((row) => <tr key={row.id} className="hover:bg-muted/50">{cells(row)}</tr>)}</tbody> : <VirtualRows rows={rows} scroll={scroll} />}
             </Table>
             <Pager page={page} pageSize={pageSize} total={data.total} onPage={setPage} />
           </div>
