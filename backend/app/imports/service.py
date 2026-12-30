@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Row as SqlRow
-from sqlalchemy import delete, func, insert, or_, select, text, update
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -108,16 +108,15 @@ def plan(db: Session, book: Workbook, dataset_id: uuid.UUID, geography: Geograph
     )
     for part in chunks([r for r in book.records if not r.errors]):
         ids = [i for r in part for i in (r.root_uuid, r.row.values["kobo_uuid"])]
-        query = (
-            select(*fields)
-            .join(Organization, Organization.id == Submission.organization_id)
-            .where(
-                Submission.dataset_id == dataset_id,
-                or_(Submission.root_uuid.in_(ids), Submission.kobo_uuid.in_(ids)),
+        # Two lookups, not one OR: each is then answered from its own unique index.
+        for column in (Submission.kobo_uuid, Submission.root_uuid):
+            query = (
+                select(*fields)
+                .join(Organization, Organization.id == Submission.organization_id)
+                .where(Submission.dataset_id == dataset_id, column.in_(ids))
             )
-        )
-        for row in db.execute(query):
-            existing[row.root_uuid] = existing[row.kobo_uuid] = row
+            for row in db.execute(query):
+                existing[row.root_uuid] = existing[row.kobo_uuid] = row
 
     def issue(record: Record, field: str, severity: str, code: str, message: str) -> None:
         issues.append(Issue("submission", record.row.number, field, severity, code, message))

@@ -65,13 +65,23 @@ def write(path, submissions, exported=EXPORTED, days_later=0, drop=()):
     main.append(headers)
     children.append(CHILD)
     workers.append(WORKER)
+    child_index = worker_index = 0
     for index, s in enumerate(submissions, start=1):
         main.append([(s["main"] | {"_index": index}).get(h) for h in headers])
         link = {"_parent_index": index, "_submission__uuid": s["main"]["_uuid"]}
         for c in s["children"]:
-            children.append([(c | link | {"_index": children.max_row}).get(h) for h in CHILD])
+            child_index += 1
+            children.append([(c | link | {"_index": child_index}).get(h) for h in CHILD])
         for w in s["workers"]:
-            workers.append([(w | link | {"_index": workers.max_row}).get(h) for h in WORKER])
+            worker_index += 1
+            workers.append([(w | link | {"_index": worker_index}).get(h) for h in WORKER])
     book.properties.created = exported + timedelta(days=days_later)
     book.save(path)
     return path
+
+
+if __name__ == "__main__":  # python -m tests.workbook out.xlsx: a small synthetic export for end-to-end tests
+    import sys
+
+    rows = [submission(children=[child("1"), child("2", zscore="10.1")]), submission(KALINCHOWK)]
+    write(sys.argv[1], rows, exported=datetime.now())

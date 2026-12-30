@@ -1,7 +1,8 @@
-"""Administrative commands: python -m app.cli seed | create-admin <email> <full name>"""
+"""Administrative commands: python -m app.cli seed | create-admin <email> <full name> | worker-health"""
 
 import argparse
 import json
+import socket
 from pathlib import Path
 
 from sqlalchemy import select
@@ -13,6 +14,7 @@ from app.common.db import system_session
 from app.common.security import hash_password, temporary_password
 from app.models import Dataset, Organization, Permission, Role, User
 from app.organizations import service
+from app.worker import alive_workers
 
 
 def seed(db: Session) -> None:
@@ -71,7 +73,10 @@ def main() -> None:
     admin = commands.add_parser("create-admin")
     admin.add_argument("email")
     admin.add_argument("full_name")
+    commands.add_parser("worker-health", help="exit 1 unless the worker on this host is consuming jobs")
     args = parser.parse_args()
+    if args.command == "worker-health":
+        raise SystemExit(socket.gethostname() not in alive_workers())
     with system_session() as db:
         if args.command == "seed":
             seed(db)

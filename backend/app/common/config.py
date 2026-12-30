@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     max_failed_logins: int = 5
     lockout_minutes: int = 15
-    login_rate_per_minute: int = 10
+    login_rate_per_minute: int = 20
     api_rate_per_minute: int = 300
 
     max_upload_mb: int = 50

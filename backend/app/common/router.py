@@ -12,7 +12,7 @@ from app.common.config import get_settings
 from app.common.db import get_engine
 from app.common.redis import get_redis
 from app.models import ApplicationSetting
-from app.worker import celery
+from app.worker import alive_workers
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -64,7 +64,7 @@ def system_health(p: Admin) -> dict:
     result["workers"] = 0
     if result["redis"]:
         try:
-            result["workers"] = len(celery.control.ping(timeout=1) or [])
+            result["workers"] = len(alive_workers())
         except Exception:
             log.exception("worker health check failed")
     storage = get_settings().storage_dir

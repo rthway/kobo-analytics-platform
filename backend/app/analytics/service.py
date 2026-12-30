@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy import any_, distinct, func, select
 from sqlalchemy.orm import Session, aliased
 
-from app.datasets.query import Filters, age_group, child_conditions, submission_conditions
+from app.datasets.query import AGE_GROUPS, Filters, age_group, child_conditions, submission_conditions
 from app.models import ORG_TYPES, Child, HealthWorker, Organization, Submission
 
 DIMENSIONS: dict[str, Any] = {
@@ -83,6 +83,8 @@ def distributions(db: Session, f: Filters, scope: Collection[uuid.UUID]) -> dict
         result[keys[position]].append({"value": values[position], "count": count})
     for rows in result.values():
         rows.sort(key=lambda r: (-r["count"], r["value"] or ""))
+    order = {name: n for n, name in enumerate(AGE_GROUPS)}  # ages read naturally from young to old
+    result["age_group"].sort(key=lambda r: order.get(r["value"], len(order)))
     return result
 
 

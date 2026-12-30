@@ -2,6 +2,7 @@ import pyotp
 import pytest
 from sqlalchemy import select, text
 
+from app import worker
 from app.common.config import Settings
 from app.common.db import session_factory
 from app.models import AuditLog, Role
@@ -64,7 +65,7 @@ def test_account_locks_after_repeated_failures(login, anonymous):
 
 def test_login_is_rate_limited(anonymous):
     codes = [
-        anonymous.post("/api/auth/login", json={"email": "a@b.co", "password": "x"}).status_code for _ in range(12)
+        anonymous.post("/api/auth/login", json={"email": "a@b.co", "password": "x"}).status_code for _ in range(22)
     ]
     assert codes[-1] == 429
 
@@ -208,4 +209,8 @@ def test_health_and_settings(login, anonymous):
     body = {"platform_name": "Screening", "code_labels": {"mam": "Moderate"}}
     assert admin.put("/api/settings", json=body).status_code == 200
     assert login("Data Viewer", "dolakha").get("/api/settings").json() == body
-    assert admin.get("/api/system-health").json()["database"] is True
+    health = admin.get("/api/system-health").json()
+    assert (health["database"], health["workers"]) == (True, 0)
+    worker._last_beat = -100
+    worker._record_heartbeat()
+    assert admin.get("/api/system-health").json()["workers"] == 1
