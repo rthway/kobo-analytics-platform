@@ -8,7 +8,7 @@ import { useAuth } from "@/lib/auth";
 import { cn, formatDate, formatNumber, formatTime } from "@/lib/format";
 import { useLabels } from "@/lib/hooks";
 import type { ImportDetail } from "@/lib/types";
-import { Matching } from "./import-matching";
+import { choosesColumns, FIELDS, Matching } from "./import-matching";
 
 const BUSY = ["analyzing", "queued", "importing"];
 const ACTIONS: Record<string, [string, Tone]> = {
@@ -26,10 +26,11 @@ function UploadForm() {
     },
     onSuccess: ({ id }) => navigate(`/import/${id}`),
   });
+  const template = useMutation({ mutationFn: () => download("/imports/template.xlsx", "nutrition-import-template.xlsx") });
   const choose = (file?: File) => file && upload.mutate(file);
   return (
-    <Card title="Upload a KoboToolbox export">
-      {upload.error && <div className="mb-3"><Alert>{upload.error.message}</Alert></div>}
+    <Card title="Upload a file" action={<Button size="sm" variant="outline" busy={template.isPending} onClick={() => template.mutate()}><Download />Download template</Button>}>
+      {(upload.error ?? template.error) && <div className="mb-3"><Alert>{(upload.error ?? template.error)!.message}</Alert></div>}
       <label
         className={cn("flex cursor-pointer flex-col items-center gap-2 rounded-lg border-2 border-dashed border-line p-10 text-center focus-within:border-brand hover:border-brand", over && "border-brand bg-brand-soft")}
         onDragOver={(e) => { e.preventDefault(); setOver(true); }}
@@ -41,7 +42,8 @@ function UploadForm() {
         <span className="text-ink-2">You match the fields and check a preview before anything is saved.</span>
         <input type="file" accept=".xlsx" className="sr-only" disabled={upload.isPending} onChange={(e) => { choose(e.target.files?.[0]); e.target.value = ""; }} />
       </label>
-      <p className="mt-3 text-xs text-ink-2">In KoboToolbox: Data → Downloads → XLS, value format “XML values and headers”, include all versions. Do not edit or re-save the file; its export time decides which version of a record is newer.</p>
+      <p className="mt-3 text-xs text-ink-2">Not using KoboToolbox, or correcting a few records? Download the template, fill it in with Excel and upload it here. Its first sheet explains each column.</p>
+      <p className="mt-2 text-xs text-ink-2">In KoboToolbox: Data → Downloads → XLS, value format “XML values and headers”, include all versions. Do not edit or re-save that file; its export time decides which version of a record is newer.</p>
     </Card>
   );
 }
@@ -63,31 +65,35 @@ const Steps = ({ current }: { current: number }) => (
 
 function Confirm({ batch, onRematch }: { batch: ImportDetail; onRematch: () => void }) {
   const { can, me } = useAuth();
+  const label = useLabels();
   const navigate = useNavigate();
   const queries = useQueryClient();
   const [mode, setMode] = useState("upsert");
   const [create, setCreate] = useState(false);
   const refresh = () => queries.invalidateQueries({ queryKey: ["import", batch.id] });
-  const confirm = useMutation({ mutationFn: () => api.post(`/imports/${batch.id}/confirm`, { mode, create_missing_organizations: create }), onSuccess: refresh });
+  const confirm = useMutation({ mutationFn: () => api.post(`/imports/${batch.id}/confirm`, { mode, create_missing_organizations: create && adds }), onSuccess: refresh });
   const cancel = useMutation({ mutationFn: () => api.post(`/imports/${batch.id}/cancel`), onSuccess: () => navigate("/import") });
   const missing = batch.preview?.missing_organizations ?? [];
   const error = confirm.error ?? cancel.error;
   const c = batch.preview!.counts;
-  const willSave = c.new! + (mode === "upsert" ? c.updated! : 0) + (create ? c.geography_failures! : 0);
+  const adds = mode !== "update_only";
+  const willSave = (adds ? c.new! + (create ? c.geography_failures! : 0) : 0) + (mode !== "insert_only" ? c.updated! : 0);
+  const columns = Object.values(batch.field_mapping ?? {}).flatMap((m) => m.update ?? []).map((f) => FIELDS[f] ?? label(f));
   if (batch.uploaded_by !== me?.email) return <Alert tone="warn">Only {batch.uploaded_by} can confirm this import.</Alert>;
   return (
     <Card title="Confirm the import">
       <div className="space-y-4">
+        {choosesColumns(batch.field_mapping) && <Alert tone="neutral">Only these columns of stored records will change: <strong>{columns.join(", ")}</strong>.</Alert>}
         <fieldset className="space-y-2">
           <legend className="mb-1 text-xs font-medium text-ink-2">Records that already exist</legend>
-          {[["upsert", "Update them when this export is newer", "The earlier version is kept in the record's history."], ["insert_only", "Leave them unchanged", "Only new records are added."]].map(([value, title, note]) => (
+          {[["upsert", "Update them when this export is newer", "New records are added too. The earlier version is kept in the record's history."], ["update_only", "Update them, and do not add new records", "New records in the file are skipped."], ["insert_only", "Leave them unchanged", "Only new records are added."]].map(([value, title, note]) => (
             <label key={value} className="flex cursor-pointer items-start gap-2">
               <input type="radio" name="mode" className="mt-1" checked={mode === value} onChange={() => setMode(value!)} />
               <span>{title}<span className="block text-xs text-ink-2">{note}</span></span>
             </label>
           ))}
         </fieldset>
-        {missing.length > 0 && (
+        {adds && missing.length > 0 && (
           <Alert tone="warn">
             <p className="font-medium">{formatNumber(c.geography_failures!)} submissions are from areas that are not registered:</p>
             <ul className="my-1 list-disc pl-5">{missing.slice(0, 10).map((m) => <li key={m.path.join()}>{m.path.join(" › ")} ({m.type})</li>)}</ul>

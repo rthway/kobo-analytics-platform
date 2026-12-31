@@ -2,8 +2,8 @@
 
 | Suite | Covers | Run |
 |---|---|---|
-| Backend (144) | Real PostgreSQL as the restricted role: isolation, sign-in, imports, analytics, exports | `cd backend && python -m pytest -n 8` |
-| Frontend (14) | Pages against a stubbed API | `cd frontend && npm test` |
+| Backend (159) | Real PostgreSQL as the restricted role: isolation, sign-in, imports, analytics, exports | `cd backend && python -m pytest -n 8` |
+| Frontend (15) | Pages against a stubbed API | `cd frontend && npm test` |
 | End to end (5 runs) | Browser, queue and worker; desktop, tablet, mobile | `cd frontend && npx playwright test` |
 
 **Backend** needs PostgreSQL 16 with roles `kobo_owner` and `kobo_app`, and a superuser login. Set `TEST_DB_HOST=host:port`. It creates and drops databases named `kobo_test_*`; never point it at production.

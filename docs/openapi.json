@@ -1051,6 +1051,26 @@
     }
    }
   },
+  "/api/imports/template.xlsx": {
+   "get": {
+    "tags": [
+     "imports"
+    ],
+    "summary": "Download Template",
+    "description": "An empty workbook with the expected columns, for data that is not in KoboToolbox.",
+    "operationId": "download_template_api_imports_template_xlsx_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
   "/api/imports/{batch_id}": {
    "get": {
     "tags": [
@@ -2917,7 +2937,8 @@
       "type": "string",
       "enum": [
        "insert_only",
-       "upsert"
+       "upsert",
+       "update_only"
       ],
       "title": "Mode"
      },
@@ -3434,6 +3455,23 @@
       "type": "object",
       "maxProperties": 100,
       "title": "Fields"
+     },
+     "update": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string",
+         "maxLength": 500,
+         "minLength": 1
+        },
+        "type": "array",
+        "maxItems": 100
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Update"
      }
     },
     "additionalProperties": false,

@@ -19,6 +19,30 @@ Export from KoboToolbox as **XLS, "XML values and headers", all versions**. Do n
 - The confirmed matches are stored with the import and in the audit log.
 - **Correcting a match later:** import a *newer* export with the right match. Records whose matches changed count as changed, so they are updated and the old version is kept. Re-importing the same file reports a conflict instead, because it is not newer.
 
+## Updating only some columns
+
+In the matching step, "Only the columns I choose" limits what may change in **stored** records. New submissions are still added in full, unless "do not add new records" is chosen at confirmation.
+
+- The choice is stored in `field_mapping` as `update` per sheet. It is never remembered for the next file.
+- Values are compared column by column, so other differences are ignored and the preview counts only real changes.
+- Empty or unreadable cells keep the stored value. A value can therefore not be cleared this way; use a full update.
+- Children are found by `child_sn` and are not added or removed. A child that is not stored is reported.
+- Province, district, palika and ward can only be updated together. Identifiers and `child_sn` cannot be updated.
+- Health workers have no identifier, so they are not updated.
+- The file must still be newer, the area rules still apply, and the earlier version is kept in the history.
+- For a stored record, required cells that are not being updated may be empty.
+- A later full import is always compared again, so it can still bring in the other columns.
+
+## Template
+
+**Download template** on the import page gives an empty workbook with instructions and the codes of the importer's areas. It is for data that is not in KoboToolbox, and for corrections.
+
+- Rows are linked by typed numbers: `_index` in `submission`, `_parent_index` in the other sheets.
+- Each downloaded copy has its own identifier in the first row of `Instructions`. An empty `_uuid` is derived from it and `_index`, so uploading the same copy again **updates** its rows, and another copy adds new ones.
+- An empty `_submission_time` takes the program date.
+- "Newer" uses the time the file was last saved.
+- To correct a stored record, paste its Submission UUID from Data Explorer into `_uuid`.
+
 ## What happens to each submission
 
 | Situation | Result |
