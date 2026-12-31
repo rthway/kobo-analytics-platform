@@ -34,9 +34,9 @@ export interface ImportBatch {
   uploaded_by: string;
 }
 export type ColumnType = "number" | "date" | "text" | "empty";
-/** kind of record -> its sheet, and field -> column */
-export type FieldMapping = Record<string, { sheet: string; fields: Record<string, string> }>;
-export interface ImportTarget { kind: string; optional: boolean; fields: { name: string; type: string; required: boolean; automatic: boolean }[] }
+/** kind of record -> its sheet, and field -> column. `update`: the only fields that may change stored records; absent means all. */
+export type FieldMapping = Record<string, { sheet: string; fields: Record<string, string>; update?: string[] }>;
+export interface ImportTarget { kind: string; optional: boolean; fields: { name: string; type: string; required: boolean; automatic: boolean; updatable: boolean }[] }
 export interface ImportDetail extends ImportBatch {
   targets: ImportTarget[];
   layout: null | {
